@@ -121,6 +121,7 @@
       <a class="btn btn-outline-secondary" href="/editor/{{ job.job_id }}" id="btn-editor">Otvori u editoru</a>
     </div>
     {% endif %}
+    {% include "partials/skloni_btn.html" %}
     <p class="small mt-2">Fajlovi:
       {% for f in job.sources %}<a href="/jobs/{{ job.job_id }}/{{ f }}">{{ f }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
       {% for f in job.outputs %} · <a href="/jobs/{{ job.job_id }}/{{ f }}">{{ f }}</a>{% endfor %}

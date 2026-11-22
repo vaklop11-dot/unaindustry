@@ -80,8 +80,19 @@
         <p class="mb-2">{{ L.template_icon(job.template) }} <a href="/history/{{ job.job_id }}">{{ L.template_label(job.template) }} – {{ job.slug }}</a>
           {% set j = job %}{% include "partials/status_badge.html" %}</p>
         {% if job.status != 'approved' %}
-        <div class="alert alert-warning small py-2" id="m-not-approved">Job nije odobren – možeš raditi Frame, ali Start traži da ga prvo odobriš.</div>
+        <div class="alert alert-warning small py-2 d-flex align-items-center gap-2" id="m-not-approved">
+          <span>Job nije odobren – možeš raditi Frame, ali Start traži da ga prvo odobriš.</span>
+          <button class="btn btn-sm btn-warning ms-auto" id="m-approve" type="button">Odobri posao</button>
+        </div>
         {% endif %}
+        {# Provjera prije Starta: samo prikaz. Ne pali Start i ne salje nista laseru osim $$ (citanje postavki). #}
+        <div id="m-provjera" class="small mb-2">
+          <div class="d-flex align-items-center gap-2 mb-1">
+            <strong>Provjera prije Starta</strong>
+            <button class="btn btn-sm btn-outline-secondary ms-auto py-0" id="m-prov-masina" type="button" disabled>Provjeri postavke mašine ($$)</button>
+          </div>
+          <div id="m-provjera-lista" class="text-muted">Provjeravam…</div>
+        </div>
         <div class="row g-2 mb-2">
           {% if on_bed %}
           <div class="col-12 small text-muted" id="m-on-bed">Raspored je već na cijelom stolu – pozicije su apsolutne (pomak 0, 0).</div>
@@ -136,6 +147,6 @@
     </div>
   </div>
 </div>
-<script>window.FAB_MACHINE = {baud: {{ baud }}, home: {{ home_cmd|tojson }}};</script>
+<script>window.FAB_MACHINE = {baud: {{ baud }}, home: {{ home_cmd|tojson }}, smax: {{ (s_max if s_max is defined else none)|tojson }}};</script>
 <script src="/static/machine.js?v={{ asset_v }}"></script>
 {% endblock %}

@@ -212,10 +212,15 @@ class JobStore:
         # zastavici: gravura i rez mogu biti izmjereni test-mrezom dok ucrtavanje
         # nije. Jedna zajednicka poruka tada vice na posao koji je izmjeren, pa je
         # operater prestane citati - a to je gore nego da je nema.
-        nemjereno = [ime for ime, op in (("rez", preset.cut),
-                                         ("gravura", preset.engrave),
-                                         ("ucrtavanje", preset.score))
-                     if op is not None and not getattr(op, "izmjereno", False)]
+        # Gleda se samo sloj koji posao stvarno koristi: foto-gravura (samo ENGRAVE)
+        # je dobijala upozorenje i zuti natpis zbog ucrtavanja koje u njoj ne postoji.
+        sloj_op = {"CUT": ("rez", preset.cut), "ENGRAVE": ("gravura", preset.engrave),
+                   "SCORE": ("ucrtavanje", preset.score)}
+        koristeni = [k for k in ("CUT", "ENGRAVE", "SCORE") if res.layers.get(k)]
+        nemjereno = [sloj_op[k][0] for k in koristeni
+                     if sloj_op[k][1] is not None and not getattr(sloj_op[k][1], "izmjereno", False)]
+        izmjeren_posao = bool(preset.verified) or (
+            bool(koristeni) and not nemjereno and all(sloj_op[k][1] is not None for k in koristeni))
         if nemjereno:
             log.warn(f"preset '{preset.key}': {', '.join(nemjereno)} nije mjereno na "
                      f"ovoj masini - uradi test-grid prije serije")
@@ -316,7 +321,7 @@ class JobStore:
                        [{"svg": shown, "png": None,
                          "document_mm": {"width": res.width_mm, "height": res.height_mm},
                          "time_s": None if times is None else times["total"]}]),
-            "preset": preset.key, "preset_name": preset.name, "preset_verified": preset.verified,
+            "preset": preset.key, "preset_name": preset.name, "preset_verified": izmjeren_posao,
             "warnings": warnings, "fix_report": rep.as_dict(), "blocking": list(rep.blocking),
             "estimates": {"vrijeme_s": None if times is None else times["total"], "masa_g": None},
             "summary": {"document_mm": {"width": round(res.width_mm, 3), "height": round(res.height_mm, 3)},
@@ -337,6 +342,40 @@ class JobStore:
 
     def get(self, job_id: str) -> dict:
         return json.loads((self._dir(job_id) / JOB_FILE).read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _slika_lightburn(preset_key: str) -> dict | None:
+        """Postavke LightBurn sloja slike za materijal na kojem su procitane, inace None."""
+        try:
+            from fabagent.laser import mjerenja as M
+            lb = getattr(M, "SLIKA_LIGHTBURN", None)
+            return lb if (lb and preset_key == M.MATERIJAL) else None
+        except Exception:                                   # noqa: BLE001
+            return None
+
+    def skloni(self, job_id: str) -> str:
+        """Probni posao izlazi iz istorije: folder se PREMJESTA u Desktop/ZA-BRISANJE.
+
+        Nista se ne brise - operater sam prazni ZA-BRISANJE. Odobren posao ima kopiju
+        u production, pa se ne dira: tu bi ostala kopija bez zapisa u istoriji.
+        """
+        from fabagent.core.errors import InvalidParam
+        d = self._dir(job_id)
+        rec = json.loads((d / JOB_FILE).read_text(encoding="utf-8"))
+        if rec.get("production_dir"):
+            raise InvalidParam(f"posao {job_id} je odobren i ima kopiju u produkciji - ne sklanja se")
+        dom = Path.home()
+        desk = next((dom / i for i in ("Desktop", "Radna površina", "Radna povrsina")
+                     if (dom / i).is_dir()), dom)
+        cilj = desk / "ZA-BRISANJE" / "FabAgent_poslovi"
+        cilj.mkdir(parents=True, exist_ok=True)
+        dest = cilj / d.name
+        n = 1
+        while dest.exists():
+            n += 1
+            dest = cilj / f"{d.name}_{n}"
+        shutil.move(str(d), str(dest))
+        return str(dest)
 
     def list(self) -> list[dict]:
         jobs = []
@@ -362,12 +401,30 @@ class JobStore:
     # ------------------------------------------------------------- odobravanje
     def _revalidate(self, rec: dict) -> None:
         d = self._dir(rec["job_id"])
-        meta_name = next(n for n in rec["outputs"] if n.endswith(".json"))
-        meta = json.loads((d / meta_name).read_text(encoding="utf-8"))
-        for entry in meta["files"].values():
-            p = d / Path(entry["path"]).name
-            if not p.is_file() or _sha256(p) != entry["sha256"]:
-                raise ValidationFailed(str(p), ["fajl je izmijenjen ili nedostaje nakon pregleda (SHA-256)"])
+        # SHA-256 zapis postoji samo za poslove koji ga prave (dict sa "files"). Posao
+        # podijeljen na ploce ili iz Razgovora ga nema - tada se provjerava da fajlovi
+        # postoje, a SVG validacija ispod vazi za sve.
+        meta = None
+        for n in rec["outputs"]:
+            if n.endswith(".json"):
+                try:
+                    kandidat = json.loads((d / n).read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(kandidat, dict) and isinstance(kandidat.get("files"), dict):
+                    meta = kandidat
+                    break
+        if meta is not None:
+            for entry in meta["files"].values():
+                p = d / Path(entry["path"]).name
+                if not p.is_file() or _sha256(p) != entry["sha256"]:
+                    raise ValidationFailed(str(p), ["fajl je izmijenjen ili nedostaje nakon pregleda (SHA-256)"])
+        else:
+            for n in rec["outputs"]:
+                if not (d / n).is_file():
+                    raise ValidationFailed(n, ["fajl nedostaje nakon pregleda"])
+        if rec.get("type") == "test_mreza":
+            return          # mreza nema SVG dizajn ni STL: G-code se gradi iz parametara celija
         if rec["type"] == "raster":
             from fabagent.core.raster import power_map_from_png
             png = next(n for n in rec["outputs"] if n.endswith(".png"))
@@ -482,14 +539,26 @@ class JobStore:
         width = self._num(raw, "sirina_mm")
         if width is None:
             raise MissingParam("raster", ["sirina_mm"])
+        lb = self._slika_lightburn(preset.key)
         interval = self._num(raw, "interval_mm")
-        if interval is None:
+        if interval is None and lb:
+            interval = float(lb["razmak_mm"])
+            notes.append(f"interval linija {interval:g} mm iz LightBurn sloja slike ({lb['izvor']})")
+        elif interval is None:
             interval = preset.engrave.line_interval_mm
             notes.append(f"interval linija {interval:g} mm iz preseta {preset.key}")
-        opts = R.RasterOptions(mode=str(raw.get("rezim_slike") or ""), width_mm=width, interval_mm=interval,
+        mode = str(raw.get("rezim_slike") or "")
+        min_pct = self._num(raw, "min_snaga_posto")
+        if min_pct is None and mode == "grayscale" and lb:
+            # LightBurn: S = min + (max - min) * tama, min i max su apsolutni %.
+            # FabAgent cuva min kao udio max snage sloja - isti rezultat.
+            min_pct = 100.0 * lb["min_snaga_posto"] / lb["max_snaga_posto"]
+            notes.append(f"grayscale min snaga {lb['min_snaga_posto']} % od max "
+                         f"{lb['max_snaga_posto']} % (LightBurn sloj slike)")
+        opts = R.RasterOptions(mode=mode, width_mm=width, interval_mm=interval,
                                negative=str(raw.get("negativ") or "").lower() in ("true", "on", "1"),
                                threshold=self._num(raw, "prag", int), algorithm=(raw.get("algoritam") or None),
-                               power_min_pct=self._num(raw, "min_snaga_posto") or 0.0)
+                               power_min_pct=min_pct or 0.0)
         pmap = R.power_map(load_gray(data), opts)
         ny, nx = pmap.shape
         if not (pmap > 0).any():
@@ -503,7 +572,9 @@ class JobStore:
             back = R.power_map_from_png((job_dir / png_name).read_bytes())
             if back.shape != pmap.shape:
                 raise ValidationFailed(png_name, ["upisana raster slika nije ispravna"])
-            t = R.estimate_time_s(pmap, interval, preset.engrave.speed_mm_s) * preset.engrave.passes
+            brzina = lb["brzina_mm_min"] / 60.0 if lb else preset.engrave.speed_mm_s
+            prolaza = int(lb["prolaza"]) if lb else preset.engrave.passes
+            t = R.estimate_time_s(pmap, interval, brzina) * prolaza
             meta = {"kind": "raster", "source_file": filename, "options": opts.as_dict(),
                     "pixels": [nx, ny], "size_mm": [round(nx * interval, 3), round(ny * interval, 3)],
                     "material_preset": preset.as_dict(), "time_estimate_s": t, "notes": notes,
@@ -518,6 +589,10 @@ class JobStore:
         gravura_mjerena = bool(getattr(preset.engrave, "izmjereno", False))
         warnings = [] if (preset.verified or gravura_mjerena) else [
             f"preset '{preset.key}' NIJE verifikovan na masini - uradi test-grid prije produkcije"]
+        if lb:
+            warnings.append(f"slika ide postavkama iz LightBurna ({lb['brzina_mm_min']} mm/min, "
+                            f"{lb['max_snaga_posto']} %, razmak {lb['razmak_mm']:g} mm, overscan "
+                            f"{lb['overscan_posto']} %) - ishod na ploci jos nije upisan")
         rec = {
             "job_id": job_id, "created": now.isoformat(), "type": "raster", "template": "slika_raster",
             "slug": slug, "status": STATUS_PREVIEW, "use_defaults": False,
@@ -689,6 +764,14 @@ class JobStore:
         pre = preset_layer_settings(get_preset(rec["preset"]))
         if rec["type"] == "raster":
             pre["ENGRAVE"] = dict(pre["ENGRAVE"], interval_mm=rec["raster"]["interval_mm"])
+            lb = self._slika_lightburn(rec["preset"])
+            if lb:
+                # Slika ide postavkama LightBurn sloja slike, ne ispune (ispuna 10000/80,
+                # slika 8000/90) - kao sto ih operater koristi u LightBurnu.
+                pre["ENGRAVE"].update(speed_mm_s=lb["brzina_mm_min"] / 60.0,
+                                      power_pct=float(lb["max_snaga_posto"]), passes=int(lb["prolaza"]))
+                return ({k: v for k, v in pre.items() if k in self.used_layers(rec)},
+                        f"LightBurn sloj slike ({lb['izvor']})")
         used = self.used_layers(rec)
         return {k: v for k, v in pre.items() if k in used}, f"preset {rec['preset']}"
 

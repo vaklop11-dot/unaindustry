@@ -212,17 +212,23 @@ def is_simple(poly: np.ndarray) -> bool:
 
 def densify(poly: np.ndarray, max_len: float, closed: bool = True) -> np.ndarray:
     """Ubacuje tacke tako da nijedna ivica nije duza od max_len."""
-    out = []
+    # Isto kao petlja tacku po tacku (a + (b - a) * (j / k)), ali odjednom za sve ivice.
+    poly = np.asarray(poly, dtype=float)
     n = len(poly)
     count = n if closed else n - 1
-    for i in range(count):
-        a, b = poly[i], poly[(i + 1) % n]
-        k = max(1, int(math.ceil(np.linalg.norm(b - a) / max_len)))
-        for j in range(k):
-            out.append(a + (b - a) * (j / k))
+    if count <= 0:
+        return np.array([poly[-1]]) if (not closed and n) else np.zeros((0, 2))
+    A = poly[:count]
+    B = poly[(np.arange(count) + 1) % n]
+    D = B - A
+    k = np.maximum(1, np.ceil(np.sqrt((D * D).sum(axis=1)) / max_len).astype(int))
+    idx = np.repeat(np.arange(count), k)
+    start = np.cumsum(k) - k
+    j = np.arange(int(k.sum())) - np.repeat(start, k)
+    out = A[idx] + D[idx] * (j / k[idx])[:, None]
     if not closed:
-        out.append(poly[-1])
-    return np.array(out)
+        out = np.vstack([out, poly[-1:]])
+    return out
 
 
 # ------------------------------------------------- celije -> konture

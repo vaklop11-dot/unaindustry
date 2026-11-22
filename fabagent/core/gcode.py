@@ -182,7 +182,8 @@ def scanline_spans(rings: list[np.ndarray], y: float) -> list[tuple[float, float
 def _fill_layer(w: _Writer, rings: list[np.ndarray], st: LayerSetting):
     x0, y0, x1, y1 = g2.bbox(rings)
     rows = int(math.ceil((y1 - y0) / st.interval_mm))
-    over = C.ENGRAVE_OVERSCAN_MM
+    over = C.engrave_overscan_mm(st.speed_mm_s)
+    w.lines.append(f"{C.ENGRAVE_FILL_MODE_CMD} S0 ; ispuna stalnom snagom, zalet {over:.3f} mm (kao LightBurn)")
     for _ in range(st.passes):
         forward = True
         for k in range(rows):
@@ -199,6 +200,8 @@ def _fill_layer(w: _Writer, rings: list[np.ndarray], st: LayerSetting):
                 w.g1((b, y), st.s_value, st.feed)
             w.g1((spans[-1][1] + sign * over, y), 0, st.feed, burn=False)
             forward = not forward
+    w.lines.append("M5 S0")
+    w.lines.append(f"{C.GRBL_LASER_MODE_CMD} S0 ; nazad na dinamicku snagu za ostale slojeve")
 
 
 @dataclass
@@ -207,14 +210,16 @@ class GcodeResult:
     stats: dict = field(default_factory=dict)
 
 
-def _check_bounds(design, ox: float, oy: float) -> None:
+def _check_bounds(design, ox: float, oy: float, over_mm: float | None = None) -> None:
     W, H = C.LASER_WORK_AREA_MM
     rings = ([r for it in design.items for r in it.rings]
              + [o for it in design.items for o in it.otvorene])
     if not rings:
         raise InvalidGeometry("dizajn nema nijednu putanju", "gcode")
     x0, y0, x1, y1 = g2.bbox(rings)
-    over = C.ENGRAVE_OVERSCAN_MM if design.rings("ENGRAVE") else 0.0
+    if over_mm is None:
+        over_mm = C.ENGRAVE_OVERSCAN_MM
+    over = over_mm if design.rings("ENGRAVE") else 0.0
     if x0 + ox - over < -C.GEOMETRY_EPS_MM or y0 + oy < -C.GEOMETRY_EPS_MM or \
             x1 + ox + over > W + C.GEOMETRY_EPS_MM or y1 + oy > H + C.GEOMETRY_EPS_MM:
         raise OutOfRange("pozicija", [RangeViolation(
@@ -257,14 +262,16 @@ def _bez_duplih(rings, vec_izgorene: set) -> list:
 
 def generate(design, settings: dict[str, LayerSetting], offset: tuple[float, float], title: str = "") -> GcodeResult:
     ox, oy = offset
-    _check_bounds(design, ox, oy)
+    eng = settings.get("ENGRAVE")
+    over_mm = C.engrave_overscan_mm(eng.speed_mm_s) if (eng is not None and eng.mode == "Engrave") else 0.0
+    _check_bounds(design, ox, oy, over_mm)
     w = _Writer(ox, oy)
     w.lines += [f"; FabAgent G-code - {title}".rstrip(" -"),
                 f"; masina: {C.LASER_MACHINE_NAME}, ishodiste {C.MACHINE_ORIGIN}, S max {C.GRBL_S_MAX}",
                 f"; pomak dizajna na stolu: X{ox:g} Y{oy:g} mm (gornji lijevi ugao dokumenta)",
                 "; redoslijed: rupe prije vanjskog obrisa, pa najbliza sljedeca kontura "
                 "(optimizacija putanje)",
-                "G21 ; mm", "G90 ; apsolutno", "M5", f"{C.GRBL_LASER_MODE_CMD} S0"]
+                "G21 ; mm", "G90 ; apsolutno", "M5", f"{C.GRBL_AIR_ASSIST_ON} ; air assist ukljucen", f"{C.GRBL_LASER_MODE_CMD} S0"]
     used = []
     izgorene: set = set()
     preskoceno = 0
@@ -292,7 +299,7 @@ def generate(design, settings: dict[str, LayerSetting], offset: tuple[float, flo
     if preskoceno:
         w.lines.insert(5, f"; preskoceno {preskoceno} duplih putanja "
                           f"(ista geometrija vec izgorena)")
-    w.lines += ["M5 ; laser ugasen", "G0 X0 Y0", "M2"]
+    w.lines += ["M5 ; laser ugasen", f"{C.GRBL_AIR_ASSIST_OFF} ; air assist iskljucen", "G0 X0 Y0", "M2"]
     travel_s = w.travel_mm / (C.GRBL_TRAVEL_FEED_MM_MIN / 60.0)
     stats = {"lines": len(w.lines), "layers": used, "burn_mm": round(w.burn_mm, 1),
              "redoslijed": "rupe prije obrisa, najbliza sljedeca",

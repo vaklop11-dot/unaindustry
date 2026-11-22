@@ -9,6 +9,8 @@
   const job = jobBox ? jobBox.dataset.job : "";
   const state = {port: null, writer: null, reader: null, pending: [], running: false, paused: false, abort: false,
                  buffer: "", poll: null, connected: false};
+  // Provjera prije Starta: stavke sa servera + $30/$32 procitani sa masine ($$).
+  const prov = {stavke: null, masinaServer: null, s30: null, s32: null, greska: ""};
 
   function log(text, cls) {
     const line = document.createElement("div");
@@ -32,6 +34,7 @@
     $("m-cmd").disabled = !state.connected || state.running;
     $("m-home").disabled = !state.connected || state.running;
     $("m-unlock").disabled = !state.connected || state.running;
+    if ($("m-prov-masina")) $("m-prov-masina").disabled = !state.connected || state.running;
     objasni();
   }
 
@@ -67,6 +70,10 @@
       if (parts[0].startsWith("Alarm")) setStatus("Alarm", "danger");
       return;
     }
+    const m30 = /^\$30=([\d.]+)/.exec(line);
+    if (m30) { prov.s30 = m30[1]; prikaziProvjeru(); }
+    const m32 = /^\$32=(\d+)/.exec(line);
+    if (m32) { prov.s32 = m32[1]; prikaziProvjeru(); }
     log(line, line.startsWith("error") || line.startsWith("ALARM") ? "err" : "");
     if (line === "ok" || line.startsWith("error")) {
       const p = state.pending.shift();
@@ -167,14 +174,120 @@
     const out = await r.json();
     if (!out.ok) throw new Error(`${out.error}: ${out.message}`);
     if (frame) return out.gcode;
+    const vrijeme = out.stats && Number.isFinite(out.stats.time_s) ? `, procjena ${Math.round(out.stats.time_s)} s` : "";
+    if (typeof out.gcode === "string") {          // test mreza: G-code stize direktno, bez fajla
+      log(`G-code: ${out.lines} linija${vrijeme}`);
+      return out.gcode;
+    }
+    if (!out.url) throw new Error("server nije vratio ni G-code ni fajl - nista nije poslano laseru");
     const t = await fetch(out.url, {cache: "no-store"});
-    log(`G-code: ${out.file} (${out.lines} linija, procjena ${Math.round(out.stats.time_s)} s)`);
+    if (!t.ok) throw new Error(`G-code fajl nije preuzet (HTTP ${t.status}) - nista nije poslano laseru`);
+    log(`G-code: ${out.file} (${out.lines} linija${vrijeme})`);
     return await t.text();
   }
+
+  // ------------------------------------------------------------ provjera prije Starta
+  // Samo prikaz. Ne mijenja stanje dugmeta Start i ne salje laseru nista osim $$ (citanje postavki).
+  const PROV_IZGLED = {ok: ["✔", "text-success"], upozorenje: ["⚠", "text-warning"], blokira: ["✖", "text-danger"]};
+  function stavkeMasine() {
+    const out = [];
+    const smax = (cfg.smax !== undefined && cfg.smax !== null) ? cfg.smax
+      : (prov.masinaServer ? prov.masinaServer.s_max : null);
+    if (prov.s30 !== null) {
+      if (smax !== null && smax !== undefined && Number(prov.s30) === Number(smax)) {
+        out.push({kljuc: "$30 (max snaga)", status: "ok", tekst: `$30 (max snaga) = ${prov.s30}`});
+      } else {
+        out.push({kljuc: "$30 (max snaga)", status: "blokira",
+                  tekst: `Masina ima $30=${prov.s30}, FabAgent racuna sa S max ${smax} - snaga bi bila pogresna`});
+      }
+    }
+    if (prov.s32 !== null) {
+      if (prov.s32 === "1") out.push({kljuc: "$32 (laser rezim)", status: "ok", tekst: "$32 (laser rezim) = 1"});
+      else out.push({kljuc: "$32 (laser rezim)", status: "blokira", tekst: "$32 mora biti 1 za M4"});
+    }
+    return out;
+  }
+  function prikaziProvjeru() {
+    const lista = $("m-provjera-lista");
+    if (!lista) return;
+    lista.textContent = "";
+    lista.className = "";
+    const sve = (prov.stavke || []).concat(stavkeMasine());
+    if (prov.greska) {
+      const d = document.createElement("div");
+      d.className = "text-warning";
+      d.textContent = "⚠ " + prov.greska;
+      lista.appendChild(d);
+    } else if (!prov.stavke) {
+      lista.className = "text-muted";
+      lista.textContent = "Provjeravam…";
+    }
+    sve.forEach((s) => {
+      const [ikona, klasa] = PROV_IZGLED[s.status] || ["⚠", "text-warning"];
+      const d = document.createElement("div");
+      const i = document.createElement("span");
+      i.className = klasa + " me-1";
+      i.textContent = ikona;
+      const tx = document.createElement("span");
+      tx.className = s.status === "ok" ? "" : klasa;
+      tx.textContent = s.tekst;
+      d.appendChild(i); d.appendChild(tx);
+      lista.appendChild(d);
+    });
+  }
+  async function ucitajProvjeru() {
+    if (!job || !$("m-provjera")) return;
+    try {
+      const r = await fetch(`/api/jobs/${job}/provjera`, {cache: "no-store"});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) {
+        prov.stavke = []; prov.greska = "Provjera nije uspjela: " + ([d.error, d.message].filter(Boolean).join(" - ") || ("HTTP " + r.status));
+      } else {
+        prov.stavke = Array.isArray(d.stavke) ? d.stavke : [];
+        prov.masinaServer = d.masina || null;
+        prov.greska = "";
+      }
+    } catch (e) {
+      prov.stavke = []; prov.greska = "Provjera nije uspjela: " + e.message;
+    }
+    prikaziProvjeru();
+  }
+  const provMasinaBtn = $("m-prov-masina");
+  if (provMasinaBtn) provMasinaBtn.addEventListener("click", async () => {
+    if (!state.connected || state.running || !state.writer) { log("Nisi povezan na mašinu.", "err"); return; }
+    prov.s30 = null; prov.s32 = null; prikaziProvjeru();
+    try { await sendLine("$$"); } catch (e) { /* greska je vec u konzoli */ }
+    if (prov.s30 === null || prov.s32 === null) log("Mašina nije vratila $30 i/ili $32.", "err");
+  });
 
   $("m-connect").addEventListener("click", connect);
   $("m-disconnect").addEventListener("click", disconnect);
   $("m-clear").addEventListener("click", () => { ui.log.textContent = ""; });
+  // Odobravanje posla (iz Razgovora posao stize neodobren). Ne pali laser - samo mijenja status.
+  const approveBtn = $("m-approve");
+  if (approveBtn && job) approveBtn.addEventListener("click", async () => {
+    approveBtn.disabled = true;
+    try {
+      const r = await fetch(`/api/jobs/${job}/approve`, {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: "{}"});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        const msg = [d.error, d.message, Array.isArray(d.reasons) ? d.reasons.join("; ") : ""]
+          .filter(Boolean).join(" - ") || ("HTTP " + r.status);
+        log("Odobravanje odbijeno: " + msg, "err");
+        approveBtn.disabled = false;
+        return;
+      }
+      jobBox.dataset.approved = "true";
+      const box = $("m-not-approved");
+      if (box) box.remove();
+      log("Posao odobren.", "ok");
+      ucitajProvjeru();
+    } catch (e) {
+      log("Odobravanje nije uspjelo: " + e, "err");
+      approveBtn.disabled = false;
+    }
+  });
   $("m-home").addEventListener("click", () => stream([cfg.home], "Home"));
   $("m-unlock").addEventListener("click", () => stream(["$X"], "Otključavanje"));
   $("m-frame").addEventListener("click", async () => {
@@ -211,5 +324,6 @@
   $("m-send").addEventListener("click", sendManual);
   $("m-cmd").addEventListener("keydown", (e) => { if (e.key === "Enter") sendManual(); });
   refreshButtons();
+  ucitajProvjeru();
   window.fabMachine = {state, onLine};                 // za testove u browseru
 })();

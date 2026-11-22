@@ -255,8 +255,24 @@ def _znanje_razmak(stanje: Stanje) -> str:
         red.append(f"Na tvojim mjerama {_g(n.sirina_mm)} x {_g(n.visina_mm)} mm granica "
                    f"zbog {C.RASTER_MAX_PIXELS:,} piksela je {_g(predlog)} mm "
                    f"(DPI {25.4 / predlog:.0f}). Manji razmak od toga alat odbija.")
-    red.append("Tacnu vrijednost daje Interval test na tvom materijalu. Dok ga ne uradis, "
-               "preset je polazna tacka, ne mjera.")
+    try:
+        from fabagent.laser import mjerenja as M
+        izmjeren = M.GRAVURA_RAZMAK_IZABRAN_MM
+    except Exception:                              # noqa: BLE001
+        izmjeren = None
+    # Izmjerena vrijednost ide PRVA: operater pita "koji razmak" da dobije broj,
+    # a ne definiciju. Bez zadanog materijala vazi za materijal koji je mjeren.
+    if izmjeren is not None and (p is None or p.key == M.MATERIJAL):
+        za = "Na ovom materijalu" if p is not None else f"Za materijal '{M.MATERIJAL}'"
+        red.insert(0, f"{za} je izmjereno {_g(izmjeren)} mm: brzina i snaga gravure su "
+                      f"mjerene na tom razmaku (mreza 5x5, LightBurn, air assist; provjera u "
+                      f"FabAgentu {M.GRAVURA_RAZMAK_DATUM}), pa preset koristi {_g(izmjeren)} mm. "
+                      f"Poseban test razmaka "
+                      f"{' i '.join(f'{v:g}' for v in M.GRAVURA_RAZMAK_TESTIRAN_MM)} mm nije vezan "
+                      f"za brzinu i snagu. {M.NAPOMENA_MATERIJAL}.")
+    else:
+        red.append("Tacnu vrijednost daje Interval test na tvom materijalu. Dok ga ne uradis, "
+                   "preset je polazna tacka, ne mjera.")
     del iz_preseta
     return " ".join(red)
 
@@ -446,7 +462,12 @@ def _znanje_mjerenja(stanje: Stanje) -> str:
     except Exception:                              # noqa: BLE001
         return "Nemam zapisano nijedno mjerenje sa ove masine."
     g = M.gravura_izbor()
-    red = [f"Test-mreza je radjena {M.DATUM} na materijalu '{M.MATERIJAL}'.",
+    uslovi = ""
+    if getattr(M, "NAPRAVLJENO_U", None):
+        uslovi = f" u programu {M.NAPRAVLJENO_U}"
+    if getattr(M, "AIR_ASSIST", None) is True:
+        uslovi += ", sa ukljucenim air assistom - brojevi vaze samo uz zrak"
+    red = [f"Test-mreza je radjena {M.DATUM} na materijalu '{M.MATERIJAL}'{uslovi}.",
            f"Gravura, mreza 5x5: brzine {', '.join(str(b) for b in M.GRAVURA_BRZINE_MM_MIN)} mm/min "
            f"x snage {', '.join(str(p) for p in M.GRAVURA_SNAGE_PCT)} %.",
            f"Izabrano: {g['brzina_mm_min']:g} mm/min ({g['brzina_mm_s']:.1f} mm/s), "
@@ -459,6 +480,11 @@ def _znanje_mjerenja(stanje: Stanje) -> str:
         testirano = " i ".join(f"{v:g}" for v in M.GRAVURA_RAZMAK_TESTIRAN_MM)
         red.append(f"Razmak linija je testiran na {testirano} mm; koji je bolji ispao "
                    "nije zapisano, pa preset nosi 0.2 mm. Reci ako je 0.3.")
+    else:
+        red.append(f"Razmak linija gravure: mreza je radjena na "
+                   f"{getattr(M, 'GRAVURA_MREZA_RAZMAK_MM', M.GRAVURA_RAZMAK_IZABRAN_MM):g} mm, "
+                   f"preset koristi {M.GRAVURA_RAZMAK_IZABRAN_MM:g} mm. "
+                   f"{getattr(M, 'NAPOMENA_MATERIJAL', '')}")
     return " ".join(red)
 
 

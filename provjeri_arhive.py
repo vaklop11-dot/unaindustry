@@ -44,6 +44,25 @@ from fabagent.core.errors import FabError                    # noqa: E402
 from fabagent.core.svg_fixer import fix_svg                  # noqa: E402
 
 CRTEZ_EXT = (".svg", ".dxf", ".pdf")
+
+
+class _Tee:
+    """Ispis ide i na ekran i u provjera_arhiva_log.txt (trag ostaje i ako se prozor zatvori)."""
+
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+
+    def write(self, x):
+        self.a.write(x)
+        self.b.write(x)
+        return len(x)
+
+    def flush(self):
+        self.a.flush()
+        self.b.flush()
+
+
+sys.stdout = _Tee(sys.stdout, open(KORIJEN / "provjera_arhiva_log.txt", "a", encoding="utf-8", buffering=1))
 MAX_BAJTOVA_CRTEZA = 40 * 1024 * 1024          # preko ovoga je skoro sigurno slika u vektoru
 
 
@@ -84,7 +103,8 @@ def provjeri_crtez(ime: str, podaci: bytes, materijal: str) -> tuple[str, str]:
             if table and not prevelici:
                 return "PLOCE", f"{res.width_mm:.0f}x{res.height_mm:.0f} mm -> {len(table)} ploca"
             if prevelici:
-                return "PAD", f"komad ne stane ni sam ({len(prevelici)})"
+                vel = ", ".join(f"{k.sirina:.0f}x{k.visina:.0f}" for k in prevelici[:4])
+                return "PAD", f"komad ne stane ni sam na plocu {W:.0f}x{H:.0f} | komadi (mm): {vel}"
         except Exception as exc:                              # noqa: BLE001
             return "PAD", _razlog(exc)
     return "PAD", (res.report.blocking or ["nepoznato"])[0][:70]
@@ -109,12 +129,19 @@ def main() -> int:
 
     stanje_p = Path(arg.izvjestaj).with_suffix(".stanje.json")
     gotove: set[str] = set()
+    st: dict = {}
     if arg.nastavi and stanje_p.exists():
         try:
-            gotove = set(json.loads(stanje_p.read_text(encoding="utf-8")))
+            st = json.loads(stanje_p.read_text(encoding="utf-8"))
+            if isinstance(st, list):
+                # stari format: samo spisak gotovih, bez rezultata -> izvjestaj se ne moze
+                # sastaviti, pa se te arhive provjeravaju ponovo
+                print("Stari format stanja (bez rezultata) - provjera krece ispocetka.")
+                st = {}
+            gotove = set(st.get("gotove", []))
             print(f"Nastavak: {len(gotove)} arhiva je vec provjereno.")
         except (OSError, json.JSONDecodeError):
-            gotove = set()
+            gotove, st = set(), {}
 
     try:
         arhive = AR.arhive_u_folderu(korijen, dubina=arg.dubina)
@@ -123,11 +150,23 @@ def main() -> int:
         return 2
     print(f"Nadjeno arhiva: {len(arhive)}\n")
 
-    razlozi: collections.Counter = collections.Counter()
-    primjeri: dict[str, str] = {}
-    po_arhivi: list[dict] = []
-    uk_ok = uk_ploce = uk_pad = uk_crteza = 0
+    # nastavak zadrzava i rezultate prethodnog pokretanja (prije su se gubili iz izvjestaja)
+    razlozi: collections.Counter = collections.Counter(st.get("razlozi", {}))
+    primjeri: dict[str, str] = dict(st.get("primjeri", {}))
+    po_arhivi: list[dict] = list(st.get("po_arhivi", []))
+    padovi: list[list[str]] = list(st.get("padovi", []))
+    uk_crteza, uk_ok, uk_ploce, uk_pad = st.get("uk", [0, 0, 0, 0])
+    sek_ranije = float(st.get("sekundi", 0.0))
     poc = time.time()
+
+    def _sacuvaj() -> None:
+        stanje_p.write_text(json.dumps({
+            "gotove": sorted(gotove), "razlozi": dict(razlozi), "primjeri": primjeri,
+            "po_arhivi": po_arhivi, "padovi": padovi,
+            "uk": [uk_crteza, uk_ok, uk_ploce, uk_pad],
+            "sekundi": sek_ranije + time.time() - poc}, ensure_ascii=False), encoding="utf-8")
+        _zapisi(arg.izvjestaj, po_arhivi, razlozi, primjeri, padovi,
+                uk_crteza, uk_ok, uk_ploce, uk_pad, sek_ranije + time.time() - poc)
 
     for n, info in enumerate(arhive, 1):
         put = info["putanja"]
@@ -144,6 +183,7 @@ def main() -> int:
             razlozi["arhiva se ne cita"] += 1
             primjeri.setdefault("arhiva se ne cita", info["ime"])
             gotove.add(put)
+            _sacuvaj()
             continue
 
         crtezi = [u for u in sp["unosi"]
@@ -163,6 +203,7 @@ def main() -> int:
                 r = f"vadjenje: {type(exc).__name__}"
                 razlozi[r] += 1
                 primjeri.setdefault(r, f"{info['ime']} / {u['ime']}")
+                padovi.append([f"{info['ime']} / {u['ime']}", f"{r}: {str(exc)[:80]}"])
                 continue
             status, detalj = provjeri_crtez(ime, podaci, arg.materijal)
             if status == "OK":
@@ -174,8 +215,10 @@ def main() -> int:
             else:
                 red["pad"] += 1
                 uk_pad += 1
-                razlozi[detalj] += 1
-                primjeri.setdefault(detalj, f"{info['ime']} / {ime}")
+                kljuc = detalj.split(" | ")[0]
+                razlozi[kljuc] += 1
+                primjeri.setdefault(kljuc, f"{info['ime']} / {ime}")
+                padovi.append([f"{info['ime']} / {ime}", detalj])
 
         red["sekundi"] = round(time.time() - t0, 1)
         po_arhivi.append(red)
@@ -183,18 +226,15 @@ def main() -> int:
         print(f"    crteza {red['crteza']}: OK {red['ok']}, ploce {red['ploce']}, "
               f"palo {red['pad']}  ({red['sekundi']} s)", flush=True)
 
-        stanje_p.write_text(json.dumps(sorted(gotove), ensure_ascii=False), encoding="utf-8")
-        _zapisi(arg.izvjestaj, po_arhivi, razlozi, primjeri,
-                uk_crteza, uk_ok, uk_ploce, uk_pad, time.time() - poc)
+        _sacuvaj()
 
-    _zapisi(arg.izvjestaj, po_arhivi, razlozi, primjeri,
-            uk_crteza, uk_ok, uk_ploce, uk_pad, time.time() - poc)
+    _sacuvaj()
     print(f"\nGOTOVO. Crteza {uk_crteza}: OK {uk_ok}, na vise ploca {uk_ploce}, palo {uk_pad}")
     print(f"Izvjestaj: {Path(arg.izvjestaj).resolve()}")
     return 0
 
 
-def _zapisi(putanja, po_arhivi, razlozi, primjeri, uk, ok, ploce, pad, sek) -> None:
+def _zapisi(putanja, po_arhivi, razlozi, primjeri, padovi, uk, ok, ploce, pad, sek) -> None:
     L = ["# Izvjestaj provjere arhiva", "",
          f"Crteza provjereno: **{uk}** · prolazi: **{ok}** · ide na vise ploca: **{ploce}** · "
          f"pada: **{pad}** · trajanje: {sek / 60:.1f} min", ""]
@@ -211,6 +251,10 @@ def _zapisi(putanja, po_arhivi, razlozi, primjeri, uk, ok, ploce, pad, sek) -> N
         else:
             L.append(f"| {r['arhiva']} | {r['crteza']} | {r['ok']} | {r['ploce']} | "
                      f"{r['pad']} | {r['sekundi']} |")
+    if padovi:
+        L += ["", "## Svaki crtez koji pada", "", "| crtez | razlog |", "|---|---|"]
+        for ime, det in padovi:
+            L.append(f"| `{ime}` | {det.replace(' | ', ' - ')} |")
     Path(putanja).write_text("\n".join(L) + "\n", encoding="utf-8")
 
 

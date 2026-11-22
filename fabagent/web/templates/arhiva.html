@@ -88,6 +88,31 @@
           <label class="form-label small mb-1">Prag (slike, 0–255)</label>
           <input class="form-control form-control-sm" name="prag" placeholder="npr. 128">
         </div>
+        <div class="col-md-4">
+          <label class="form-label small mb-1">Image Mode (slike)</label>
+          <select class="form-select form-select-sm" name="rezim_slike">
+            <option value="threshold">Threshold – popunjeni oblici (vektor)</option>
+            <option value="threshold-raster">Threshold – crno/bijelo (raster)</option>
+            <option value="dither">Dither – tačkice (raster)</option>
+            <option value="grayscale">Grayscale – varijacija snage (raster)</option>
+            <option value="vectorize">Vectorize – obrisi (vektor)</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small mb-1">Dither algoritam</label>
+          <select class="form-select form-select-sm" name="algoritam">
+            <option value="">— samo za Dither —</option>
+            <option value="floyd-steinberg">Floyd–Steinberg (LightBurn: Dither)</option>
+            <option value="jarvis">Jarvis–Judice–Ninke</option>
+            <option value="stucki">Stucki</option>
+            <option value="atkinson">Atkinson</option>
+            <option value="ordered">Ordered (Bayer)</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small mb-1">Interval linija (mm, raster)</label>
+          <input class="form-control form-control-sm" name="interval_mm" placeholder="prazno = LightBurn sloj slike">
+        </div>
       </div>
       <p class="text-secondary small mb-3">
         PNG i JPG nemaju mjeru u sebi, pa se sirina mora zadati - bez nje se ne pogadja.

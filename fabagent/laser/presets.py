@@ -74,7 +74,7 @@ PRESETS: dict[str, MaterialPreset] = {
             "sperploca_3mm", "Sperploca (breza/lipa) 3 mm", 3.0,
             cut=OpSetting(250.0 / 60.0, 100, 2,
                           izmjereno=True, mjereno_kada="15.11.2026"),
-            engrave=OpSetting(10000.0 / 60.0, 80, 1, 0.2,
+            engrave=OpSetting(10000.0 / 60.0, 80, 1, 0.1,      # razmak 0.1 = razmak mreze (operater 18.11.)
                               izmjereno=True, mjereno_kada="15.11.2026"),
             score=OpSetting(40.0, 25, 1),
             verified=False,

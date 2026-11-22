@@ -330,9 +330,18 @@ def image_to_svg(data: bytes, threshold: int | None, width_mm: float | None, *, 
                                                          C.LASER_WORK_AREA_MM[0])])
     gray = T.load_gray(data)
     h_px, w_px = gray.shape
+    smanjeno = None
     if w_px * h_px > C.IMAGE_MAX_PIXELS:
-        raise ValidationFailed("slika", [f"slika ima {w_px}x{h_px} piksela; max je "
-                                         f"{C.IMAGE_MAX_PIXELS:,} piksela - smanji je prije uploada"])
+        # Fotografija sa telefona ima 3-12 miliona piksela, a trasiranje ih prima
+        # najvise IMAGE_MAX_PIXELS. Ranije je takva slika odbijana porukom "smanji je
+        # prije uploada" - operater nema alat za to. Smanjuje se proporcionalno, a
+        # biljeska kaze koliko mm ostaje po pikselu da se vidi gubi li se detalj.
+        import cv2
+        k = (C.IMAGE_MAX_PIXELS / float(w_px * h_px)) ** 0.5
+        nw, nh = max(1, int(w_px * k)), max(1, int(h_px * k))
+        gray = cv2.resize(gray, (nw, nh), interpolation=cv2.INTER_AREA)
+        smanjeno = (w_px, h_px, nw, nh)
+        h_px, w_px = gray.shape
     fg = T.binarize(gray, opts)
     hint = "povecaj prag" if opts.mode == "fiksni" else "provjeri cutoff/invert"
     if not fg.any():
@@ -350,6 +359,10 @@ def image_to_svg(data: bytes, threshold: int | None, width_mm: float | None, *, 
             + (f'<g fill="none" stroke="{C.LAYER_COLORS["SCORE"]}">{inner}</g></svg>' if outline else
                f'<g fill="#000000" fill-rule="evenodd" stroke="none">{inner}</g></svg>'))
     conv = Conversion(body.encode("utf-8"), "image")
+    if smanjeno:
+        ow, oh, nw, nh = smanjeno
+        conv.notes.append(f"slika {ow}x{oh} px smanjena na {nw}x{nh} px (granica trasiranja "
+                          f"{C.IMAGE_MAX_PIXELS:,} px) - {width_mm / nw:.3f} mm po pikselu")
     ratio = float(fg.mean())
     steps = [f"motor {opts.engine}", f"prag {opts.threshold}" if opts.mode == "fiksni" else "adaptivni prag"]
     if opts.cutoff is not None:

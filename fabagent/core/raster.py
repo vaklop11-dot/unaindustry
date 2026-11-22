@@ -22,7 +22,23 @@ KERNELS = {
                 (-2, 2, 1), (-1, 2, 3), (0, 2, 5), (1, 2, 3), (2, 2, 1)], 48),
     "stucki": ([(1, 0, 8), (2, 0, 4), (-2, 1, 2), (-1, 1, 4), (0, 1, 8), (1, 1, 4), (2, 1, 2),
                 (-2, 2, 1), (-1, 2, 2), (0, 2, 4), (1, 2, 2), (2, 2, 1)], 42),
+    # Atkinson siri samo 6/8 greske - svijetli tonovi ostaju cisci (LightBurn 'Atkinson')
+    "atkinson": ([(1, 0, 1), (2, 0, 1), (-1, 1, 1), (0, 1, 1), (1, 1, 1), (0, 2, 1)], 8),
 }
+
+# Bayer 8x8 za 'ordered' dither (LightBurn 'Ordered'): pravilan uzorak, bez sirenja greske
+_BAYER2 = np.array([[0, 2], [3, 1]])
+_BAYER8 = _BAYER2
+for _ in range(2):
+    _BAYER8 = np.block([[4 * _BAYER8 + 0, 4 * _BAYER8 + 2], [4 * _BAYER8 + 3, 4 * _BAYER8 + 1]])
+
+
+def ordered_dither(gray: np.ndarray) -> np.ndarray:
+    """Vraca bool masku: True = pali laser (tamno)."""
+    h, w = gray.shape
+    prag = (_BAYER8 + 0.5) / 64.0 * 255.0
+    mapa = np.tile(prag, (h // 8 + 1, w // 8 + 1))[:h, :w]
+    return gray.astype(np.float64) < mapa
 
 
 @dataclass(frozen=True)
@@ -108,6 +124,13 @@ def power_map(gray_full: np.ndarray, o: RasterOptions) -> np.ndarray:
     if o.mode == "threshold":
         return (g < o.threshold).astype(np.float64)
     if o.mode == "dither":
+        if o.algorithm == "ordered":
+            return ordered_dither(g).astype(np.float64)
+        if g.size > C.RASTER_DITHER_MAX_PIXELS:
+            raise ValidationFailed("slika", [
+                f"dither '{o.algorithm}' na {g.shape[1]}x{g.shape[0]} = {g.size:,} px je predug "
+                f"(max {C.RASTER_DITHER_MAX_PIXELS:,}) - smanji sirinu, povecaj interval ili "
+                f"uzmi 'ordered', threshold ili grayscale"])
         return error_diffusion(g, o.algorithm).astype(np.float64)
     darkness = 1.0 - g.astype(np.float64) / 255.0              # grayscale: tamnije = jace
     lo = o.power_min_pct / 100.0
@@ -135,7 +158,7 @@ def raster_gcode(pmap: np.ndarray, interval_mm: float, speed_mm_s: float, power_
     ny, nx = pmap.shape
     W, H = C.LASER_WORK_AREA_MM
     ox, oy = offset
-    over = C.ENGRAVE_OVERSCAN_MM
+    over = C.image_overscan_mm(speed_mm_s)
     width, height = nx * interval_mm, ny * interval_mm
     # Prelet je zalet glave prije i poslije svake linije popune: dioda je ugasena,
     # ali glava mora fizicki izaci van slike. Zato X ne smije biti manji od preleta
@@ -163,7 +186,7 @@ def raster_gcode(pmap: np.ndarray, interval_mm: float, speed_mm_s: float, power_
     feed = speed_mm_s * 60.0
     d = C.GCODE_DECIMALS
     lines = [f"; FabAgent raster - {title}".rstrip(" -"), f"; {nx}x{ny} px, interval {interval_mm:g} mm, "
-             f"{speed_mm_s:g} mm/s, max {power_pct:g} %", "G21", "G90", "M5", f"{C.GRBL_LASER_MODE_CMD} S0"]
+             f"{speed_mm_s:g} mm/s, max {power_pct:g} %", "G21", "G90", "M5", f"{C.GRBL_AIR_ASSIST_ON} ; air assist ukljucen", f"{C.GRBL_LASER_MODE_CMD} S0"]
     burn_px = 0
     burn_time = 0.0
     for _ in range(passes):
@@ -201,7 +224,7 @@ def raster_gcode(pmap: np.ndarray, interval_mm: float, speed_mm_s: float, power_
             burn_px += int(np.count_nonzero(row))
             burn_time += ((b - a) * interval_mm + 2 * over) / speed_mm_s
             forward = not forward
-    lines += ["M5 ; laser ugasen", "G0 X0 Y0", "M2"]
+    lines += ["M5 ; laser ugasen", f"{C.GRBL_AIR_ASSIST_OFF} ; air assist iskljucen", "G0 X0 Y0", "M2"]
     stats = {"lines": len(lines), "pixels": [nx, ny], "burn_pixels": burn_px,
              "size_mm": [round(width, 3), round(height, 3)], "time_s": round(burn_time, 1),
              "offset_mm": [ox, oy]}
@@ -213,7 +236,7 @@ def estimate_time_s(pmap: np.ndarray, interval_mm: float, speed_mm_s: float) -> 
     for row in pmap:
         nz = np.nonzero(row)[0]
         if len(nz):
-            total += ((nz[-1] - nz[0] + 1) * interval_mm + 2 * C.ENGRAVE_OVERSCAN_MM) / speed_mm_s
+            total += ((nz[-1] - nz[0] + 1) * interval_mm + 2 * C.image_overscan_mm(speed_mm_s)) / speed_mm_s
     return round(total, 1)
 
 

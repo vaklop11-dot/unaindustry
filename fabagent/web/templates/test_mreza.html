@@ -47,9 +47,14 @@
       </div>
       <div class="row g-2 mb-2">
         <div class="col-6">
-          <label class="form-label small mb-1">Strana kvadratića (mm)</label>
+          <label class="form-label small mb-1">Širina ćelije (mm) – X, smjer linija</label>
           <input class="form-control form-control-sm" name="strana_mm"
                  value="{{ unos.strana_mm if unos and unos.strana_mm else '10' }}">
+        </div>
+        <div class="col-6">
+          <label class="form-label small mb-1">Visina ćelije (mm) – Y (prazno = kvadrat)</label>
+          <input class="form-control form-control-sm" name="visina_mm"
+                 value="{{ unos.visina_mm if unos and unos.visina_mm else '' }}">
         </div>
         <div class="col-6">
           <label class="form-label small mb-1">Razmak (mm)</label>
@@ -63,6 +68,12 @@
         <label class="form-check-label small" for="gravura">
           Puna ispuna (test graviranja). Bez kvačice se reže samo obris kvadratića.
         </label>
+      </div>
+      <div class="mb-3">
+        <label class="form-label small mb-1">Razmak linija gravure (mm) – samo uz punu ispunu</label>
+        <input class="form-control form-control-sm" name="razmak_linija_mm"
+               value="{{ unos.razmak_linija_mm if unos and unos.razmak_linija_mm else razmak_linija_izmjeren }}">
+        <div class="form-text small">Polazno: izmjereni razmak ({{ razmak_linija_izmjeren }} mm, mjerenja.py).</div>
       </div>
       <button class="btn btn-primary">Napravi mrežu</button>
     </form>

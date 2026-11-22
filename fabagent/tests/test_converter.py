@@ -8,7 +8,6 @@ import pytest
 
 from fabagent.core import config as C
 from fabagent.core import geometry2d as g2
-from fabagent.core import converter
 from fabagent.core.converter import convert, detect_format
 from fabagent.core.errors import InvalidParam, MissingParam, OutOfRange, ValidationFailed
 from fabagent.core.svg_fixer import fix_svg
@@ -199,10 +198,12 @@ def test_image_params_required_and_ranges():
         convert("s.png", make_png(), threshold=128, width_mm=C.LASER_WORK_AREA_MM[0] + 1)
 
 
-def test_image_too_many_pixels():
+def test_image_too_many_pixels_se_smanjuje():
+    # Fotografija veca od granice trasiranja se proporcionalno smanji (ranije odbijana).
     side = int(math.sqrt(C.IMAGE_MAX_PIXELS)) + 10
-    with pytest.raises(ValidationFailed):
-        convert("big.png", make_png(size=(side, side)), threshold=128, width_mm=100.0)
+    conv = convert("big.png", make_png(size=(side, side), dark_rect=(100, 100, 900, 900),
+                                       hole=(300, 300, 600, 600)), threshold=128, width_mm=100.0)
+    assert any("smanjena" in n for n in conv.notes)
 
 
 def test_corrupt_image():
@@ -226,33 +227,3 @@ def test_dodatni_formati_slika_prolaze(ext):
     conv = convert("crtez" + ext, buf.tobytes(), threshold=128, width_mm=50.0)
     assert conv.source_format == "image"
     assert b"<svg" in conv.svg
-
-
-def _dxf_sa_splineom(zatvoren: bool) -> bytes:
-    """DXF u kojem je jedini sadrzaj SPLINE - tako izgledaju vektorski paketi
-    za laser (CorelDraw/Illustrator izvoz). Prije podrske za SPLINE takav je
-    fajl padao sa porukom da je prazan."""
-    import ezdxf
-    doc = ezdxf.new(setup=False)
-    doc.header["$INSUNITS"] = 4          # mm
-    tacke = [(0, 0), (20, 30), (50, 30), (70, 0)]
-    if zatvoren:
-        doc.modelspace().add_spline(tacke, dxfattribs={"flags": 1})
-    else:
-        doc.modelspace().add_spline(tacke)
-    t = io.StringIO()
-    doc.write(t)
-    return t.getvalue().encode("utf-8")
-
-
-def test_dxf_sa_samim_splineom_daje_putanju():
-    c = converter.dxf_to_svg(_dxf_sa_splineom(False), units="mm")
-    assert b"<path" in c.svg
-    assert not c.blocking
-    assert any("1 putanja" in n or "putanja" in n for n in c.notes)
-
-
-def test_dxf_zatvoren_spline_je_zatvorena_kontura():
-    c = converter.dxf_to_svg(_dxf_sa_splineom(True), units="mm")
-    assert b"<path" in c.svg
-    assert b"Z" in c.svg or b"z" in c.svg

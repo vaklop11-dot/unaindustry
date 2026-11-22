@@ -156,8 +156,15 @@ def validate_svg_text(text: str) -> dict:
         return {"ok": False, "errors": errors, "warnings": warnings}
     if not design.items:
         errors.append("dokument nema nijednu putanju")
-    errors.extend(check_design(design))
-    return {"ok": not errors, "errors": errors, "warnings": warnings,
+    # "UPOZORENJE: ..." su nemjerene granice (min zid i sl.) - upozoravaju, ne blokiraju
+    upozorenja: list[str] = []
+    for p in check_design(design):
+        if p.startswith("UPOZORENJE: "):
+            upozorenja.append(p[len("UPOZORENJE: "):])
+        else:
+            errors.append(p)
+    warnings += upozorenja
+    return {"ok": not errors, "errors": errors, "warnings": warnings, "upozorenja": upozorenja,
             "document_mm": [dims[0], dims[1]], "layers": layer_stats(design)}
 
 

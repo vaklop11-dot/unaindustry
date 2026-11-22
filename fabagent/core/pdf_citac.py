@@ -20,6 +20,7 @@ izvezenim fajlovima zna biti pokvarena, a ovako se procita i takav fajl.
 from __future__ import annotations
 
 import re
+import base64
 import zlib
 
 import numpy as np
@@ -214,6 +215,14 @@ def _raspakuj(doc: "Dokument", rj: dict, sirovi: bytes) -> bytes:
                     data = zlib.decompressobj().decompress(data)   # pokvaren kraj
                 except zlib.error as exc:
                     raise PdfGreska(f"tok se ne moze raspakovati: {exc}") from exc
+        elif f in ("/ASCII85Decode", "/A85"):
+            data = _ascii85(data)
+        elif f in ("/ASCIIHexDecode", "/AHx"):
+            data = _asciihex(data)
+        elif f in ("/RunLengthDecode", "/RL"):
+            data = _runlength(data)
+        elif f in ("/LZWDecode", "/LZW"):
+            data = _lzw(data)
         elif f in ("/DCTDecode", "/DCT", "/JPXDecode"):
             return data                                            # slika, ostaje kakva jeste
         else:
@@ -222,6 +231,87 @@ def _raspakuj(doc: "Dokument", rj: dict, sirovi: bytes) -> bytes:
     if isinstance(predikt, dict) and doc.razrijesi(predikt.get("Predictor", 1)) not in (None, 1):
         data = _bez_prediktora(data, doc, predikt)
     return data
+
+
+def _ascii85(data: bytes) -> bytes:
+    """PDF ASCII85: razmaci se ignorisu, 'z' = 4 nule, kraj je '~>'."""
+    d = bytes(data).strip()
+    if d.startswith(b"<~"):
+        d = d[2:]
+    kraj = d.find(b"~>")
+    if kraj >= 0:
+        d = d[:kraj]
+    try:
+        return base64.a85decode(d, adobe=False, ignorechars=b" \t\n\r\x0b\x0c\x00")
+    except ValueError as exc:
+        raise PdfGreska(f"ASCII85 tok se ne moze procitati: {exc}") from exc
+
+
+def _asciihex(data: bytes) -> bytes:
+    """PDF ASCIIHex: razmaci se ignorisu, kraj je '>', neparan broj cifara dopunjava se nulom."""
+    d = bytes(data)
+    kraj = d.find(b">")
+    if kraj >= 0:
+        d = d[:kraj]
+    d = bytes(c for c in d if c not in b" \t\n\r\x0b\x0c\x00")
+    if len(d) % 2:
+        d += b"0"
+    try:
+        return bytes.fromhex(d.decode("ascii"))
+    except ValueError as exc:
+        raise PdfGreska(f"ASCIIHex tok se ne moze procitati: {exc}") from exc
+
+
+def _runlength(data: bytes) -> bytes:
+    """PDF RunLength: 0-127 = kopiraj n+1 bajtova, 129-255 = ponovi sljedeci 257-n puta, 128 = kraj."""
+    out = bytearray()
+    i, d = 0, bytes(data)
+    while i < len(d):
+        n = d[i]
+        if n == 128:
+            break
+        if n < 128:
+            out += d[i + 1:i + 2 + n]
+            i += 2 + n
+        else:
+            if i + 1 < len(d):
+                out += bytes([d[i + 1]]) * (257 - n)
+            i += 2
+    return bytes(out)
+
+
+def _lzw(data: bytes, early: int = 1) -> bytes:
+    """PDF LZW (kodovi 9-12 bita, 256 = reset, 257 = kraj, EarlyChange 1)."""
+    out = bytearray()
+    tab = [bytes([i]) for i in range(256)] + [b"", b""]
+    sirina, prev = 9, None
+    buf = nbit = 0
+    for bajt in bytes(data):
+        buf = (buf << 8) | bajt
+        nbit += 8
+        while nbit >= sirina:
+            nbit -= sirina
+            kod = (buf >> nbit) & ((1 << sirina) - 1)
+            if kod == 256:
+                tab = tab[:258]
+                sirina, prev = 9, None
+                continue
+            if kod == 257:
+                return bytes(out)
+            if kod < len(tab):
+                ulaz = tab[kod]
+                if prev is not None:
+                    tab.append(prev + ulaz[:1])
+            elif prev is not None and kod == len(tab):
+                ulaz = prev + prev[:1]
+                tab.append(ulaz)
+            else:
+                raise PdfGreska("LZW tok je ostecen")
+            out += ulaz
+            prev = ulaz
+            if len(tab) + early >= (1 << sirina) and sirina < 12:
+                sirina += 1
+    return bytes(out)
 
 
 def _bez_prediktora(data: bytes, doc: "Dokument", parms: dict) -> bytes:

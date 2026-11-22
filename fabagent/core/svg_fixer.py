@@ -120,11 +120,37 @@ def _parse_transform(text: str | None) -> np.ndarray:
     return M
 
 
-def _style(el, inherited: dict) -> dict:
+def _css_klase(root) -> dict[str, dict]:
+    """Pravila CSS klasa iz <style> elemenata (CorelDRAW/Illustrator: .fil0 {fill:none}).
+    Podrzani su samo selektori klasa (.a, .b {...}); ostali selektori se preskacu."""
+    pravila: dict[str, dict] = {}
+    for el in root.iter():
+        if _tag(el) != "style":
+            continue
+        tekst = "".join(el.itertext())
+        tekst = re.sub(r"/\*.*?\*/", "", tekst, flags=re.S).replace("<![CDATA[", "").replace("]]>", "")
+        for sel, tijelo in re.findall(r"([^{}]+)\{([^{}]*)\}", tekst):
+            dekl = {}
+            for part in tijelo.split(";"):
+                if ":" in part:
+                    k, v = part.split(":", 1)
+                    dekl[k.strip().lower()] = v.replace("!important", "").strip()
+            for jedan in sel.split(","):
+                jedan = jedan.strip()
+                if re.fullmatch(r"\.[A-Za-z0-9_-]+", jedan):
+                    pravila.setdefault(jedan[1:], {}).update(dekl)
+    return pravila
+
+
+def _style(el, inherited: dict, css: dict | None = None) -> dict:
     st = dict(inherited)
     for k in ("fill", "stroke", "display", "visibility", "font-size", "text-anchor", "font-family"):
         if el.get(k) is not None:
             st[k] = el.get(k).strip()
+    # CSS klase imaju prednost nad atributima, a inline style nad klasama (CSS pravilo)
+    if css:
+        for kl in (el.get("class") or "").split():
+            st.update(css.get(kl, {}))
     for part in (el.get("style") or "").split(";"):
         if ":" in part:
             k, v = part.split(":", 1)
@@ -186,7 +212,7 @@ def _shape_to_d(el, tag: str) -> str | None:
 
 def _flatten_d(d: str, M: np.ndarray, mm_per_unit: float) -> list[tuple[np.ndarray, bool]]:
     """Putanja -> lista (tacke u mm, zatvorena). Krivulje se uzorkuju korakom iz config.py."""
-    from svgpathtools import Line, parse_path   # uvoz tek kada treba (scipy je spor za uvoz)
+    from svgpathtools import CubicBezier, Line, QuadraticBezier, parse_path   # uvoz tek kada treba (scipy je spor za uvoz)
     path = parse_path(d)
     out = []
     for sub in path.continuous_subpaths():
@@ -198,7 +224,11 @@ def _flatten_d(d: str, M: np.ndarray, mm_per_unit: float) -> list[tuple[np.ndarr
                 length_mm = seg.length() * mm_per_unit * float(np.sqrt(abs(np.linalg.det(M[:2, :2]))) or 1.0)
                 n = max(2, int(math.ceil(length_mm / C.UPLOAD_CURVE_STEP_MM)))
                 ts = np.linspace(0.0, 1.0, n + 1)
-            z = np.array([seg.point(t) for t in ts])
+            if isinstance(seg, (CubicBezier, QuadraticBezier)):
+                # point() je cista aritmetika: niz t daje iste vrijednosti kao petlja, bez petlje
+                z = np.asarray(seg.point(ts), dtype=complex)
+            else:
+                z = np.array([seg.point(t) for t in ts])
             seg_pts = np.column_stack([z.real, z.imag])
             pts.append(seg_pts if not pts else seg_pts[1:])
         if not pts:
@@ -211,11 +241,26 @@ def _flatten_d(d: str, M: np.ndarray, mm_per_unit: float) -> list[tuple[np.ndarr
 
 
 def _clean(points: np.ndarray, closed: bool) -> np.ndarray:
-    keep = [0]
-    for i in range(1, len(points)):
-        if np.linalg.norm(points[i] - points[keep[-1]]) > C.GEOMETRY_EPS_MM:
-            keep.append(i)
-    p = points[keep]
+    eps = C.GEOMETRY_EPS_MM
+    if len(points) > 1:
+        d = np.hypot(*np.diff(points, axis=0).T)
+    else:
+        d = np.zeros(0)
+    if d.size == 0 or bool((d > eps).all()):
+        # nijedna uzastopna tacka nije dupla -> isti rezultat kao petlja, bez petlje
+        p = points
+    else:
+        # Tacka i sa d[i-1] > 2*eps se sigurno zadrzava: zadnja zadrzana tacka je ili i-1
+        # ili je od i-1 udaljena najvise eps. Petlja ide samo kroz nesigurne tacke.
+        mask = np.ones(len(points), dtype=bool)
+        xs, ys = points[:, 0].tolist(), points[:, 1].tolist()
+        lk = 0
+        for i in (np.nonzero(d <= 2 * eps)[0] + 1).tolist():
+            if mask[i - 1]:
+                lk = i - 1
+            if math.hypot(xs[i] - xs[lk], ys[i] - ys[lk]) <= eps:
+                mask[i] = False
+        p = points[mask]
     if closed and len(p) > 1 and np.linalg.norm(p[-1] - p[0]) <= C.UPLOAD_JOIN_TOL_MM:
         p = p[:-1]
     return p
@@ -229,6 +274,33 @@ def _is_duplicate(a: np.ndarray, b: np.ndarray, a_closed: bool, b_closed: bool) 
     db = g2.densify(b, 0.5, closed=b_closed)
     return (g2.min_distance_points_to_polyline(da, b, b_closed) <= tol and
             _max_dist(da, b, b_closed) <= tol and _max_dist(db, a, a_closed) <= tol)
+
+
+def _blizu_mm(a_poly: np.ndarray, b_poly: np.ndarray, tol: float, korak: float = 0.5,
+              dense: np.ndarray | None = None) -> float:
+    """Duzina (mm) konture a koja lezi unutar tol od zatvorene konture b.
+    Isti rezultat kao puna matrica tacke x segmenti, ali racuna samo tacke i segmente
+    koji uopste mogu biti blizi od tol (ostali su sigurno dalje)."""
+    if dense is None:
+        dense = g2.densify(a_poly, korak)
+    lo, hi = b_poly.min(0) - tol, b_poly.max(0) + tol
+    m = np.all((dense >= lo) & (dense <= hi), axis=1)
+    pts = dense[m]
+    if not len(pts):
+        return 0.0
+    a = b_poly
+    b = np.roll(b_poly, -1, axis=0)
+    plo, phi = pts.min(0) - tol, pts.max(0) + tol
+    smin, smax = np.minimum(a, b), np.maximum(a, b)
+    ms = np.all((smax >= plo) & (smin <= phi), axis=1)
+    if not ms.any():
+        return 0.0
+    a, b = a[ms], b[ms]
+    pogodaka = 0
+    for i in range(0, len(pts), 512):
+        near = g2.point_segments_distance(pts[i:i + 512], a, b).min(axis=1)
+        pogodaka += int((near <= tol).sum())
+    return pogodaka * korak
 
 
 def _max_dist(points: np.ndarray, poly: np.ndarray, closed: bool) -> float:
@@ -253,11 +325,20 @@ def _join_open(paths: list[np.ndarray]) -> tuple[list[np.ndarray], list[np.ndarr
             if len(chain) > 2 and np.linalg.norm(chain[-1] - chain[0]) <= tol:
                 break
             best = None
-            for idx, other in enumerate(pool):
-                for end_c, end_o in ((-1, 0), (-1, -1), (0, -1), (0, 0)):
-                    d = float(np.linalg.norm(chain[end_c] - other[end_o]))
-                    if d <= tol and (best is None or d < best[0]):
-                        best = (d, idx, end_c, end_o)
+            if pool:
+                # Isto pravilo kao petlja (idx, pa parovi krajeva redom, prvi strogo
+                # najmanji ispod tol), ali za sve putanje odjednom.
+                P0 = np.array([o[0] for o in pool])
+                P1 = np.array([o[-1] for o in pool])
+                c0, c1 = chain[0], chain[-1]
+                D = np.column_stack([np.hypot(*(c1 - P0).T), np.hypot(*(c1 - P1).T),
+                                     np.hypot(*(c0 - P1).T), np.hypot(*(c0 - P0).T)])
+                D = np.where(D <= tol, D, np.inf)
+                f = int(np.argmin(D))
+                if np.isfinite(D.flat[f]):
+                    idx, par = divmod(f, 4)
+                    end_c, end_o = ((-1, 0), (-1, -1), (0, -1), (0, 0))[par]
+                    best = (float(D.flat[f]), idx, end_c, end_o)
             if best is not None:
                 _, idx, end_c, end_o = best
                 other = pool.pop(idx)
@@ -346,6 +427,8 @@ def fix_svg(data: bytes, filename: str = "upload.svg") -> FixResult:
     shapes: list[_Shape] = []
     counters = {"elementi": 0, "tekst": 0, "skriveno": 0}
 
+    css = _css_klase(root)
+
     def walk(el, M, st):
         tag = _tag(el)
         if tag in _SKIP:
@@ -358,7 +441,7 @@ def fix_svg(data: bytes, filename: str = "upload.svg") -> FixResult:
         except ValueError as exc:
             rep.blocking.append(f"<{tag}>: {exc}")
             return
-        st = _style(el, st)
+        st = _style(el, st, css)
         if st.get("display") == "none" or st.get("visibility") == "hidden":
             counters["skriveno"] += 1
             return
@@ -439,12 +522,30 @@ def fix_svg(data: bytes, filename: str = "upload.svg") -> FixResult:
         rep.fixes.append(f"Uklonjeno {dropped} degenerisanih putanja (nulte duzine)")
 
     def dedupe(items: list[_Shape]) -> tuple[list[_Shape], int]:
+        # _is_duplicate odbija svaki par ciji se okviri razlikuju vise od tolerancije;
+        # taj dio se ovdje radi odjednom nad svim zadrzanim konturama (numpy), a skupa
+        # provjera samo za kandidate. Redoslijed i rezultat su isti kao ranije.
+        tol = C.UPLOAD_DUP_TOL_MM
         kept: list[_Shape] = []
+        n = len(items)
+        kmin = np.empty((n, 2))
+        kmax = np.empty((n, 2))
+        klay = np.empty(n, dtype=object)
         removed = 0
         for s in items:
-            if any(k.layer == s.layer and _is_duplicate(s.points, k.points, s.closed, k.closed) for k in kept):
+            m = len(kept)
+            dup = False
+            if m:
+                smin, smax = s.points.min(0), s.points.max(0)
+                kand = np.nonzero((klay[:m] == s.layer)
+                                  & (np.abs(kmin[:m] - smin).max(axis=1) <= tol)
+                                  & (np.abs(kmax[:m] - smax).max(axis=1) <= tol))[0]
+                dup = any(_is_duplicate(s.points, kept[i].points, s.closed, kept[i].closed)
+                          for i in kand.tolist())
+            if dup:
                 removed += 1
             else:
+                kmin[m], kmax[m], klay[m] = s.points.min(0), s.points.max(0), s.layer
                 kept.append(s)
         return kept, removed
 
@@ -493,14 +594,19 @@ def fix_svg(data: bytes, filename: str = "upload.svg") -> FixResult:
     # --- djelimicna preklapanja CUT linija (rez dva puta) - samo upozorenje
     cut = [s.points for s in final if s.layer == "CUT"]
     overlap_mm = 0.0
-    for i in range(len(cut)):
-        for j in range(i + 1, len(cut)):
-            if np.any(cut[i].min(0) > cut[j].max(0) + C.UPLOAD_DUP_TOL_MM) or \
-                    np.any(cut[j].min(0) > cut[i].max(0) + C.UPLOAD_DUP_TOL_MM):
+    if cut:
+        tol = C.UPLOAD_DUP_TOL_MM
+        cmin = np.array([c.min(0) for c in cut])
+        cmax = np.array([c.max(0) for c in cut])
+        for i in range(len(cut)):
+            # isti test okvira kao ranije, ali za sve j odjednom
+            ok = ~(np.any(cmin[i] > cmax[i + 1:] + tol, axis=1) | np.any(cmin[i + 1:] > cmax[i] + tol, axis=1))
+            kand = (np.nonzero(ok)[0] + i + 1).tolist()
+            if not kand:
                 continue
-            dense = g2.densify(cut[i], 0.5)
-            near = g2.point_segments_distance(dense, cut[j], np.roll(cut[j], -1, axis=0)).min(axis=1)
-            overlap_mm += float((near <= C.UPLOAD_DUP_TOL_MM).sum()) * 0.5
+            dense_i = g2.densify(cut[i], 0.5)          # jednom po konturi, ne za svaki par
+            for j in kand:
+                overlap_mm += _blizu_mm(cut[i], cut[j], tol, dense=dense_i)
     if overlap_mm > 1.0:
         rep.warnings.append(f"Konture dijele ivice: ~{overlap_mm:.0f} mm CUT linija se rezuje dva puta "
                             "(djelimicno preklapanje se ne uklanja automatski jer bi otvorilo konture)")
@@ -557,6 +663,7 @@ def fix_svg(data: bytes, filename: str = "upload.svg") -> FixResult:
     from fabagent.laser.svg_validator import validate_svg_text
     svg = design_to_svg(design, f"FabAgent upload: {filename}", "FabAgent - automatski popravljen SVG")
     report = validate_svg_text(svg)
+    rep.warnings += report.get("upozorenja", [])
     if not report["ok"]:
         # I ovdje se upozorenja odvajaju od blokada: validator vrti ista pravila,
         # pa bi pretpostavljeni min zid inace ponovo zaustavio posao.

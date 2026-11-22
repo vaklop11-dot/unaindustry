@@ -48,7 +48,7 @@
           <div class="col-sm-6 out-2d">
             <label class="form-label small mb-1" for="rezim_slike">Image Mode <span class="text-danger">*</span></label>
             <select class="form-select form-select-sm" id="rezim_slike" name="rezim_slike">
-              {% for m, lbl in [('threshold', 'Threshold – popunjeni oblici (vektor)'), ('dither', 'Dither – tačkice (raster)'), ('grayscale', 'Grayscale – varijacija snage (raster)'), ('vectorize', 'Vectorize – obrisi (vektor)')] %}
+              {% for m, lbl in [('threshold', 'Threshold – popunjeni oblici (vektor)'), ('threshold-raster', 'Threshold – crno/bijelo (raster)'), ('dither', 'Dither – tačkice (raster)'), ('grayscale', 'Grayscale – varijacija snage (raster)'), ('vectorize', 'Vectorize – obrisi (vektor)')] %}
               <option value="{{ m }}" {% if values.get('rezim_slike', 'threshold') == m %}selected{% endif %}>{{ lbl }}</option>
               {% endfor %}
             </select>
@@ -65,10 +65,14 @@
             <label class="form-label small mb-1" for="algoritam">Dither algoritam <span class="text-danger">*</span></label>
             <select class="form-select form-select-sm" id="algoritam" name="algoritam">
               <option value="">— izaberi —</option>
-              {% for a, lbl in [('floyd-steinberg', 'Floyd–Steinberg'), ('jarvis', 'Jarvis–Judice–Ninke'), ('stucki', 'Stucki')] %}
+              {% for a, lbl in [('floyd-steinberg', 'Floyd–Steinberg (LightBurn: Dither)'), ('jarvis', 'Jarvis–Judice–Ninke'), ('stucki', 'Stucki'), ('atkinson', 'Atkinson'), ('ordered', 'Ordered (Bayer)')] %}
               <option value="{{ a }}" {% if values.get('algoritam') == a %}selected{% endif %}>{{ lbl }}</option>
               {% endfor %}
             </select>
+          </div>
+          <div class="col-sm-4 mode-thrr">
+            <label class="form-label small mb-1" for="prag_raster">Threshold (0–255) <span class="text-danger">*</span></label>
+            <input class="form-control form-control-sm" type="number" id="prag_raster" name="prag" min="{{ C.IMAGE_THRESHOLD_MIN }}" max="{{ C.IMAGE_THRESHOLD_MAX }}" step="1" value="{{ values.get('prag', '') }}" placeholder="npr. 128">
           </div>
           <div class="col-sm-4 mode-grayscale">
             <label class="form-label small mb-1" for="min_snaga_posto">Min. snaga za sivo (%)</label>
@@ -149,13 +153,14 @@
     const isImage = ["png", "jpg", "jpeg"].includes(ext);
     const out3d = isImage && document.getElementById("izlaz").value === "3d";
     const mode = document.getElementById("rezim_slike").value;
-    const raster = isImage && !out3d && (mode === "dither" || mode === "grayscale");
+    const raster = isImage && !out3d && (mode === "dither" || mode === "grayscale" || mode === "threshold-raster");
     document.querySelectorAll(".out-2d").forEach((el) => { el.hidden = out3d; });
     document.querySelectorAll(".out-3d").forEach((el) => { el.hidden = !out3d; });
     document.querySelectorAll(".out-raster").forEach((el) => { el.hidden = !raster; });
     document.querySelectorAll(".out-trace").forEach((el) => { el.hidden = out3d || raster; });
     document.querySelectorAll(".mode-dither").forEach((el) => { el.hidden = mode !== "dither"; });
-    document.querySelectorAll(".mode-grayscale").forEach((el) => { el.hidden = mode !== "grayscale"; });
+    document.querySelectorAll(".mode-grayscale").forEach((el) => { el.hidden = mode !== "grayscale"; });
+    document.querySelectorAll(".mode-thrr").forEach((el) => { el.hidden = mode !== "threshold-raster"; });
     document.querySelectorAll(".fmt-fields input, .fmt-fields select").forEach((el) => {
       el.disabled = !!el.closest("[hidden]");
     });

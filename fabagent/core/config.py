@@ -62,7 +62,31 @@ LAYER_EXECUTION_ORDER = ("ENGRAVE", "SCORE", "CUT")  # rez uvijek zadnji
 
 # Procjena vremena lasera
 LASER_CONTOUR_OVERHEAD_S = 0.3      # ubrzanje/pozicioniranje po konturi i prolazu
-ENGRAVE_OVERSCAN_MM = 2.5           # prelet na svakom kraju linije pri fill graviranju
+ENGRAVE_OVERSCAN_MM = 2.5           # (staro, vise se ne koristi za G-code - vidi ispod)
+
+# Gravura ispunom kao LightBurn na OVOJ masini. Izvor: G-code koji je LightBurn
+# snimio 18.11.2026 (lightburn_traka_8000_60_02.gc, traka 50x5 mm, 8000 mm/min, 60 %):
+#  - zalet (overscan) 6.667 mm prije i poslije svake linije, laser ugasen (S0)
+#    = 5 % brzine u mm/s (8000 mm/min = 133.33 mm/s -> 6.667 mm),
+#  - ispuna se gravira sa M3 (stalna snaga), ostalo ide sa M4.
+ENGRAVE_OVERSCAN_POSTO = 5.0
+ENGRAVE_FILL_MODE_CMD = "M3"
+
+
+def engrave_overscan_mm(speed_mm_s: float) -> float:
+    """Zalet na svakom kraju linije ispune, kao u LightBurn G-code-u sa ove masine."""
+    return float(speed_mm_s) * ENGRAVE_OVERSCAN_POSTO / 100.0
+
+
+# Sloj SLIKE u LightBurnu operatera (Cut Settings 'C00 LEJLA - JARVIS', procitano
+# 19.11.2026) ima Overscanning 10 % - duplo vise od ispune (5 %). Isti racun:
+# postotak brzine u mm/s.
+IMAGE_OVERSCAN_POSTO = 10.0
+
+
+def image_overscan_mm(speed_mm_s: float) -> float:
+    """Zalet na svakom kraju linije rasterske slike, kao LightBurn sloj slike."""
+    return float(speed_mm_s) * IMAGE_OVERSCAN_POSTO / 100.0
 
 # Preview PNG
 PREVIEW_PX_PER_MM = 8.0
@@ -521,6 +545,11 @@ CAMERA_OVERLAY_OPACITY = 0.6
 # Odgovor na '?': <Idle|MPos:0.000,0.000,0.000|...>
 # ---------------------------------------------------------------------------
 GRBL_S_MAX = 1000                    # $30 - IZMJERENO
+# Air assist: operater testirao na masini 18.11.2026 - M8 pali zrak, M9 gasi.
+# Pali se na pocetku svakog posla (prije prvog paljenja lasera), gasi na kraju.
+# Frame ne pali zrak (laser je ugasen).
+GRBL_AIR_ASSIST_ON = "M8"
+GRBL_AIR_ASSIST_OFF = "M9"
 GRBL_LASER_MODE_CMD = "M4"           # M4 = dinamicka snaga; masina ima $32=1, pa M4 radi
 # $110 = 20040 (X), $111 = 18040 (Y). Uzima se sporija osa: dijagonalni pokret je
 # ogranicen objema, pa bi brzina po brzoj osi bila broj koji masina ne moze drzati.
@@ -555,8 +584,15 @@ LAYER_INTERVAL_RANGE_MM = (0.03, 1.0)
 
 # Raster graviranje slike (core/raster.py)
 RASTER_MODES = ("threshold", "dither", "grayscale")
-DITHER_ALGORITHMS = ("floyd-steinberg", "jarvis", "stucki")
-RASTER_MAX_PIXELS = 1_000_000        # error diffusion je cisti Python - veca slika = sporo
+# LightBurn Image Mode: Threshold, Ordered, Atkinson, Dither (= Floyd-Steinberg),
+# Stucki, Jarvis, Newsprint, Halftone, Sketch, Grayscale. Newsprint/Halftone/Sketch
+# jos nisu napravljeni u FabAgentu.
+DITHER_ALGORITHMS = ("floyd-steinberg", "jarvis", "stucki", "atkinson", "ordered")
+DITHER_ERROR_DIFFUSION = ("floyd-steinberg", "jarvis", "stucki", "atkinson")
+# Threshold/Grayscale/Ordered su numpy (brzo): 280 mm na 0.08 mm = 3500x3500 px
+# kao LightBurn sloj slike operatera. Error diffusion je cisti Python - zato manja granica.
+RASTER_MAX_PIXELS = 16_000_000
+RASTER_DITHER_MAX_PIXELS = 13_000_000     # 280 mm @ 0.08 (LightBurn sloj) = 12.2 Mpx; Jarvis ~1-2 min
 RASTER_MIN_POWER_PCT_RANGE = (0.0, 100.0)
 
 # 3D iz slike (core/image_to_3d.py) - litofanija / reljef

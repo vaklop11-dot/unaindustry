@@ -1,0 +1,20 @@
+{# Sklanjanje probnog posla iz istorije: folder ide u Desktop\ZA-BRISANJE, nista se ne brise. #}
+{% if job.status != 'approved' %}
+<button type="button" class="btn btn-outline-secondary btn-sm mt-2" id="btn-skloni"
+        data-job="{{ job.job_id }}">🗂 Skloni probni posao (u ZA-BRISANJE)</button>
+<span class="small ms-2" id="skloni-poruka"></span>
+<script>
+(function () {
+  const b = document.getElementById("btn-skloni"), out = document.getElementById("skloni-poruka");
+  b.addEventListener("click", async () => {
+    if (!confirm("Posao ide iz istorije u Desktop\\ZA-BRISANJE. Nista se ne brise. Nastaviti?")) return;
+    b.disabled = true;
+    const r = await fetch(`/api/jobs/${b.dataset.job}/skloni`, {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: "{}"});
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && d.ok) { out.textContent = "Premjesteno: " + d.premjesteno_u; setTimeout(() => { location.href = "/"; }, 1500); }
+    else { out.textContent = "Nije uspjelo: " + (d.error || d.message || r.status); b.disabled = false; }
+  });
+})();
+</script>
+{% endif %}

@@ -35,7 +35,7 @@ WEB_DIR = Path(__file__).resolve().parent
 KINDS = {"laser": ("Laser", C.LASER_TEMPLATES), "print": ("3D štampa", C.PRINT_TEMPLATES)}
 KIND_LABELS = {"laser": "Laser", "print": "3D štampa", "upload": "Upload SVG", "raster": "Raster slika",
                "litho": "3D litofanija"}
-IMAGE_MODES = ("threshold", "dither", "grayscale", "vectorize")
+IMAGE_MODES = ("threshold", "threshold-raster", "dither", "grayscale", "vectorize")
 SIDEBAR_JOBS = 12
 CONTROL_FIELDS = ("use_defaults", "job_id")
 HTTP_UNPROCESSABLE = 422
@@ -324,7 +324,17 @@ def create_app(data_dir: str | None = None, camera_source: str | None = None) ->
 
     @app.get("/test-mreza", response_class=HTMLResponse)
     def test_mreza_form(request: Request):
-        return page(request, "test_mreza.html", {"materijali": list(C.LASER_MATERIALS_ALL)})
+        return page(request, "test_mreza.html", {"materijali": list(C.LASER_MATERIALS_ALL),
+                                                  "razmak_linija_izmjeren": _tm_razmak_izmjeren()})
+
+    def _tm_razmak_izmjeren() -> str:
+        """Izmjereni razmak linija gravure iz mjerenja.py (prazno ako nije izmjeren)."""
+        try:
+            from fabagent.laser import mjerenja as _M
+            v = _M.GRAVURA_RAZMAK_IZABRAN_MM
+        except Exception:                               # noqa: BLE001
+            v = None
+        return f"{v:g}" if v else ""
 
     @app.post("/test-mreza", response_class=HTMLResponse)
     async def test_mreza_napravi(request: Request):
@@ -335,25 +345,53 @@ def create_app(data_dir: str | None = None, camera_source: str | None = None) ->
         from fabagent.laser import test_mreza as TM
         form = await request.form()
         ctx = {"materijali": list(C.LASER_MATERIALS_ALL),
+               "razmak_linija_izmjeren": _tm_razmak_izmjeren(),
                "unos": {k: str(form.get(k) or "") for k in
                         ("materijal", "debljina_mm", "brzine", "snage", "prolaza",
-                         "strana_mm", "razmak_mm", "gravura")}}
+                         "strana_mm", "visina_mm", "razmak_mm", "gravura", "razmak_linija_mm")}}
         try:
+            pocetak_x = 10.0
+            if str(form.get("gravura") or "") in ("1", "on", "true"):
+                # zalet ispune (kao LightBurn) mora stati lijevo od prve celije
+                try:
+                    vmax = max(float(v) for v in _tm_brojevi(str(form.get("brzine") or "")))
+                    pocetak_x += C.engrave_overscan_mm(vmax / 60.0)
+                except ValueError:
+                    pass
             cel = TM.celije(_tm_brojevi(str(form.get("brzine") or "")),
                             _tm_brojevi(str(form.get("snage") or "")),
                             prolaza=int(form.get("prolaza") or 1),
-                            strana_mm=float(form.get("strana_mm") or 10),
-                            razmak_mm=float(form.get("razmak_mm") or 3))
+                            strana_mm=float(str(form.get("strana_mm") or 10).replace(",", ".")),
+                            visina_mm=float(str(form.get("visina_mm") or 0).replace(",", ".")) or None,
+                            razmak_mm=float(form.get("razmak_mm") or 3),
+                            pocetak_x_mm=pocetak_x)
             gravura = str(form.get("gravura") or "") in ("1", "on", "true")
             mat = str(form.get("materijal") or "")
             deb = float(form.get("debljina_mm") or 0) or None
-            nc = TM.gcode(cel, materijal=mat, debljina_mm=deb, puna_ispuna=gravura)
+            interval = None
+            if gravura:
+                tekst = str(form.get("razmak_linija_mm") or "").replace(",", ".").strip()
+                if not tekst:
+                    raise InvalidParam("razmak linija gravure nije upisan (nema izmjerenog u mjerenja.py)")
+                try:
+                    interval = float(tekst)
+                except ValueError:
+                    raise InvalidParam(f"razmak linija '{tekst}' nije broj") from None
+                lo, hi = C.LAYER_INTERVAL_RANGE_MM
+                if not lo <= interval <= hi:
+                    raise InvalidParam(f"razmak linija {interval:g} mm je izvan {lo:g}-{hi:g} mm")
+                nc = TM.gcode(cel, materijal=mat, debljina_mm=deb, puna_ispuna=True, interval_mm=interval)
+            else:
+                nc = TM.gcode(cel, materijal=mat, debljina_mm=deb, puna_ispuna=False)
             pregled = TM.svg(cel, mat)
         except FabError as exc:
             return page(request, "test_mreza.html", dict(ctx, banner=error_view(exc)[0]),
                         HTTP_UNPROCESSABLE)
         import base64 as _b64
         izvjestaj = TM.izvjestaj(cel)
+        if interval is not None:
+            for c in izvjestaj:
+                c["interval_mm"] = interval
         posao = None
         try:
             posao = store.create_test_mreza(mat, deb, izvjestaj, nc, pregled, gravura)
@@ -402,7 +440,7 @@ def create_app(data_dir: str | None = None, camera_source: str | None = None) ->
                 baza.dodaj(U.Zapis(
                     datum="", materijal=mat, debljina_mm=deb or 0.1, operacija=operacija,
                     brzina_mm_min=float(c["brzina_mm_min"]), snaga_pct=float(c["snaga_pct"]),
-                    prolaza=int(c["prolaza"]), interval_mm=None, ishod=izbor,
+                    prolaza=int(c["prolaza"]), interval_mm=c.get("interval_mm"), ishod=izbor,
                     job_id=job_id, napomena=f"test mreza @ {c['oznaka']}"))
                 upisano += 1
             except (ValueError, TypeError) as exc:
@@ -811,9 +849,13 @@ def create_app(data_dir: str | None = None, camera_source: str | None = None) ->
         mode = values.get("rezim_slike") or ""
         if is_image and mode and mode not in IMAGE_MODES:
             raise InvalidParam(f"rezim_slike: '{mode}' nije dozvoljeno, izbor: {list(IMAGE_MODES)}")
-        if is_image and mode in ("dither", "grayscale"):
-            return store.create_raster(filename, data, materijal,
-                                       {k: values.get(k, "") for k in RASTER_FIELDS + ("sirina_mm", "prag")})
+        if is_image and mode in ("dither", "grayscale", "threshold-raster"):
+            # threshold-raster: crno/bijelo red po red kao LightBurn Image/Threshold,
+            # bez trasiranja u vektore (nema granice od 1,5 Mpx ni hiljada kontura).
+            raw = {k: values.get(k, "") for k in RASTER_FIELDS + ("sirina_mm", "prag")}
+            if mode == "threshold-raster":
+                raw["rezim_slike"] = "threshold"
+            return store.create_raster(filename, data, materijal, raw)
         if values.get("negativ") in ("true", "on", "1") and not values.get("invertuj"):
             values = dict(values, invertuj="true")      # Negative = invert za vektorsko trasiranje
         width = None

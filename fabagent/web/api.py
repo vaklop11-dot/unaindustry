@@ -49,7 +49,11 @@ class _MediaType(Exception):
 def job_summary(store, rec: dict) -> dict:
     d = store.jobs_dir / rec["job_id"]
     files = {n: str(d / n) for n in rec["outputs"]}
-    files.update({g["file"]: str(d / g["file"]) for g in rec.get("gcode", [])})
+    gc = rec.get("gcode") or []
+    if isinstance(gc, str):          # test mreza cuva samo ime .nc fajla
+        files[gc] = str(d / gc)
+    else:
+        files.update({g["file"]: str(d / g["file"]) for g in gc})
     out = {"ok": True, "job_id": rec["job_id"], "type": rec["type"], "template": rec["template"],
            "status": rec["status"], "params": rec["params"], "files": files,
            "production_dir": rec.get("production_dir"), "warnings": rec.get("warnings", []),
@@ -121,6 +125,113 @@ def register(app, store, page, error_view, preview_ctx) -> None:
             return job_summary(store, store.approve(job_id))
         except FabError as exc:
             return _err(exc)
+
+    @app.post("/api/jobs/{job_id}/skloni")
+    async def api_skloni(job_id: str, request: Request):
+        """Premjesta probni posao u Desktop\\ZA-BRISANJE (nista se ne brise)."""
+        try:
+            await _json_body(request)
+            return {"ok": True, "job_id": job_id, "premjesteno_u": store.skloni(job_id)}
+        except FabError as exc:
+            return _err(exc)
+
+    @app.get("/api/jobs/{job_id}/provjera")
+    def api_provjera(job_id: str):
+        """Provjera prije Starta: lista stavki {kljuc, status: ok|upozorenje|blokira, tekst}.
+
+        Samo cita postojece podatke posla - nista ne mijenja i nista ne salje laseru.
+        Greska u jednoj provjeri postaje "upozorenje", ne 500.
+        """
+        try:
+            rec = store.get(job_id)
+            if not store.is_laser_job(rec):
+                raise InvalidParam("provjera prije Starta postoji samo za laserske jobove")
+        except FabError as exc:
+            return _err(exc, HTTP_NOT_FOUND)
+        stavke = []
+
+        def stavka(kljuc, status, tekst):
+            stavke.append({"kljuc": kljuc, "status": status, "tekst": tekst})
+
+        def provjeri(kljuc, fn):
+            try:
+                fn()
+            except Exception as exc:   # jedna pokvarena provjera ne smije srusiti cijelu listu
+                stavka(kljuc, "upozorenje", f"provjera nije uspjela: {type(exc).__name__}")
+
+        tip = rec.get("type")
+        mreza = tip == "test_mreza"
+
+        def odobren():
+            if rec.get("status") == STATUS_APPROVED:
+                stavka("odobren", "ok", "Posao je odobren")
+            else:
+                stavka("odobren", "blokira", "Posao nije odobren - pritisni Odobri posao")
+
+        def blokade():
+            b = rec.get("blocking") or []
+            if b:
+                stavka("blokade", "blokira", "; ".join(str(x) for x in b[:2]))
+            else:
+                stavka("blokade", "ok", "Nema blokirajucih gresaka")
+
+        def slojevi():
+            broj = {layer: 0 for layer in C.LAYERS}
+            for des in store.designs(rec):
+                for layer in C.LAYERS:
+                    otv = des.otvorene(layer) if hasattr(des, "otvorene") else []
+                    broj[layer] += len(des.rings(layer) or []) + len(otv or [])
+            cut, eng = broj.get("CUT", 0), broj.get("ENGRAVE", 0)
+            if cut == 0 and eng > 0:
+                stavka("slojevi", "upozorenje",
+                       "Nema rezne (CUT) konture - sve ce se gravirati, nista izrezati. "
+                       "Ako je ovo kutija/dio za rezanje, provjeri boje u SVG-u.")
+            else:
+                stavka("slojevi", "ok", f"CUT {cut}, ENGRAVE {eng}, SCORE {broj.get('SCORE', 0)}")
+
+        def zrak():
+            # M8 je u zaglavlju sva tri generatora (gcode.py, raster.py, test_mreza.py)
+            stavka("zrak", "ok", f"Air assist: {C.GRBL_AIR_ASSIST_ON} na pocetku posla")
+
+        def materijal():
+            from fabagent.laser.presets import get_preset
+            params = rec.get("params") or {}
+            kljuc = rec.get("preset") or params.get("materijal") or params.get("preset")
+            if not kljuc:
+                stavka("materijal", "upozorenje", "Materijal nije zadat")
+                return
+            try:
+                preset = get_preset(str(kljuc))
+            except FabError:
+                stavka("materijal", "upozorenje", "Materijal nije zadat")
+                return
+            ops = {"CUT": preset.cut, "ENGRAVE": preset.engrave, "SCORE": preset.score}
+            koristeni = [ops[layer] for layer in store.used_layers(rec) if ops.get(layer) is not None]
+            mjereno = bool(preset.verified) or (bool(koristeni) and
+                                                all(getattr(op, "izmjereno", False) for op in koristeni))
+            if mjereno:
+                stavka("materijal", "ok", f"{preset.name}: postavke izmjerene na ovoj masini")
+            else:
+                stavka("materijal", "upozorenje",
+                       "Postavke za ovaj materijal nisu mjerene na ovoj masini - uradi test mrezu")
+
+        def celije():
+            stavka("mreza", "ok", f"Test mreza: {len(rec.get('celije') or [])} celija")
+
+        try:
+            provjeri("odobren", odobren)
+            provjeri("blokade", blokade)
+            if mreza:
+                provjeri("mreza", celije)
+            elif tip in ("laser", "upload"):
+                provjeri("slojevi", slojevi)
+            provjeri("zrak", zrak)
+            if not mreza:
+                provjeri("materijal", materijal)
+        except FabError as exc:
+            return _err(exc)
+        return {"ok": True, "stavke": stavke,
+                "masina": {"s_max": C.GRBL_S_MAX, "laser_mode": 1}}
 
     @app.get("/api/jobs/{job_id}/layers")
     def api_layers(job_id: str):
@@ -239,7 +350,7 @@ def register(app, store, page, error_view, preview_ctx) -> None:
                 sam_izabrao = True
         ctx = {"job": rec, "baud": C.GRBL_BAUD_RATE, "home_cmd": C.GRBL_HOME_CMD,
                "bed": C.LASER_WORK_AREA_MM, "origin": C.MACHINE_ORIGIN,
-               "sam_izabrao": sam_izabrao}
+               "sam_izabrao": sam_izabrao, "s_max": C.GRBL_S_MAX}
         if rec is not None:
             if not store.is_laser_job(rec):
                 raise OutputError(f"job {job} nije laserski")

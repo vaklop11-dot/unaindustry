@@ -23,6 +23,7 @@
   <a class="btn btn-outline-primary btn-lg" href="/editor/{{ job.job_id }}" id="btn-editor">Otvori u editoru</a>
   {% endif %}
 </div>
+{% include "partials/skloni_btn.html" %}
 <p class="small mt-2">Fajlovi:
   {% for f in job.outputs %}<a href="/jobs/{{ job.job_id }}/{{ f }}">{{ f }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
   {% for g in job.gcode|default([]) %} · <a href="/api/jobs/{{ job.job_id }}/gcode/{{ g.file }}">{{ g.file }}</a>{% endfor %}
