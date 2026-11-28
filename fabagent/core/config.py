@@ -560,11 +560,12 @@ GRBL_HOME_CMD = "$H"                 # homing ciklus (G28 na GRBL-u ide na sniml
 MACHINE_ORIGIN = "dolje-lijevo"      # ishodiste masine; SVG/editor koriste gore-lijevo -> Y se okrece
 GCODE_DECIMALS = 3
 
-# Sirina koju laser odnese (kerf). None znaci NIJE IZMJERENO - nema pretpostavljene
-# vrijednosti jer kerf zavisi od materijala, debljine i fokusa. Mjeri se tako da se
-# izreze poznata mjera i izmjeri kaliperom: kerf = nominalno - izmjereno.
-# Kad se izmjeri, upisi po materijalu: {"sperploca_3mm": 0.18, ...}
-LASER_KERF_MM: float | None = None
+# Sirina koju laser odnese (kerf). POLAZNA vrijednost za sve dok se ne izmjeri na
+# konkretnom laseru - svaki laser/materijal/fokus je drugaciji, pa se precizan kerf
+# dobija test-mrezom i upisuje po materijalu u LASER_KERF_PO_MATERIJALU (to ima
+# prednost nad ovom polaznom). Mjeri se: izreze se poznata mjera i izmjeri kaliperom
+# (kerf = nominalno - izmjereno). Kad se izmjeri: {"sperploca_3mm": 0.18, ...}
+LASER_KERF_MM: float | None = 0.1
 LASER_KERF_PO_MATERIJALU: dict[str, float] = {}
 
 # Granice radne povrsine su potvrdjene na masini komandom $$ ($130 = max put X,

@@ -338,8 +338,10 @@ def _znanje_kerf(stanje: Stanje) -> str:
                 f"Kerf je sirina koju laser odnese; spoj koji ga ne racuna je ili labav "
                 f"ili ne ulazi.")
     if opsti is not None:
-        return (f"Kerf u config.py je {_g(opsti)} mm, ali nije izmjeren za '{n.materijal or 'ovaj materijal'}' "
-                f"posebno. Kerf zavisi od materijala, debljine i fokusa.")
+        return (f"Kerf je polazno {_g(opsti)} mm - to je pocetna vrijednost za sve, a nije mjerena "
+                f"za '{n.materijal or 'ovaj materijal'}' na tvom laseru. Za gravuru ne smeta; za rez i "
+                f"za spojeve koji moraju ulaziti izmjeri ga test-mrezom/kalibracijom pa se upise po "
+                f"materijalu i zamijeni ovu polaznu. Kerf zavisi od materijala, debljine i fokusa.")
     return ("Kerf je sirina koju laser odnese. U alatu ga NEMA PODATKA - nije izmjeren, "
             "i namjerno nema pretpostavljene vrijednosti. Mjeri se tako da izrezes "
             "poznatu mjeru i izmjeris je kaliperom: kerf = nominalno minus izmjereno. "
@@ -938,10 +940,16 @@ def provjera_prije_starta(stanje: Stanje, kamera: dict | None = None) -> tuple[l
             f"masini. Upisi $$ na /machine i procitaj $130 i $131.")
 
     kerf_po = dict(getattr(C, "LASER_KERF_PO_MATERIJALU", {}) or {})
-    if n.materijal and n.materijal not in kerf_po and getattr(C, "LASER_KERF_MM", None) is None:
-        upozorenja.append(
-            "Kerf nije izmjeren. Za gravuru ne smeta; za rez i za spojeve koji moraju "
-            "ulaziti jedan u drugi smeta. Mjeri se sa 'izlaz/1_kalibracija_kerf.svg'.")
+    opsti_kerf = getattr(C, "LASER_KERF_MM", None)
+    if n.materijal and n.materijal not in kerf_po:
+        if opsti_kerf is not None:
+            upozorenja.append(
+                f"Kerf za ovaj materijal nije mjeren na tvom laseru - koristi se polazno {_g(opsti_kerf)} mm. "
+                "Za gravuru ne smeta; za rez i spojeve koji ulaze izmjeri ga test-mrezom/kalibracijom.")
+        else:
+            upozorenja.append(
+                "Kerf nije izmjeren. Za gravuru ne smeta; za rez i za spojeve koji moraju "
+                "ulaziti jedan u drugi smeta. Mjeri se sa 'izlaz/1_kalibracija_kerf.svg'.")
 
     granica = A.granica_intervala(n.sirina_mm, n.visina_mm)
     if granica and n.interval_mm and n.interval_mm < granica:
