@@ -24,6 +24,7 @@ EN: dict[str, str] = {
     "Razgovor": "Assistant",
     "Upload": "Upload",
     "Arhive": "Archives",
+    "Test mreža": "Test grid",
     "Kamera": "Camera",
     "Arhive (ZIP)": "Archives (ZIP)",
     "Folder u kojem su arhive": "Folder with the archives",
