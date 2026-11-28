@@ -12,7 +12,7 @@
     <td>{{ L.template_icon(j.template) }} {{ L.template_label(j.template) }} <span class="text-muted small">{{ j.slug }}</span></td>
     <td>{{ KIND_LABELS[j.type] }}</td>
     <td>{% include "partials/status_badge.html" %}</td>
-    <td class="small">{{ j.summary.time_human }}{% if j.estimates.masa_g %} · {{ j.estimates.masa_g }} g{% endif %}</td>
+    <td class="small">{% if j.get('summary') %}{{ j.summary.get('time_human', '') }}{% endif %}{% if j.get('estimates') and j.estimates.get('masa_g') %} · {{ j.estimates.get('masa_g') }} g{% endif %}</td>
     <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="/history/{{ j.job_id }}">Otvori</a></td>
   </tr>
   {% endfor %}
