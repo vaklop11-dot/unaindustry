@@ -9,12 +9,19 @@ nekoliko kilobajta sa kraja fajla, ne cijela arhiva.
 Jedan crtez se vadi tek kad ga operater izabere, u memoriju, i odmah ide kroz
 isti tok kao i da ga je priloziti rukom. Na disk se ne pise nista.
 
+Arhiva u arhivi (zip u zipu): paketi cesto nose jos jedan .zip unutra. Spisak
+ulazi i u unutrasnju arhivu (do dubine MAX_DUBINA_UGNIJEZDENJA) i crtez iz nje
+imenuje kao 'spoljni.zip!/crtez.svg'. Unutrasnja arhiva se cita u memoriju samo
+ako je manja od MAX_UGNIJEZDENA_ARHIVA_BAJTOVA - to cuva od zip-bombe i od toga
+da se ne pokusa ucitati vise-gigabajtni unutrasnji zip.
+
 RAR se ne cita: za njega nema nicega u standardnoj biblioteci, a dovlacenje
 tudje biblioteke je tacno ono sto smo upravo izbacili zbog licenci.
 """
 
 from __future__ import annotations
 
+import io
 import tarfile
 import zipfile
 from pathlib import Path
@@ -32,6 +39,11 @@ TAR_SLOZENI = (".tar.gz", ".tar.bz2", ".tar.xz")
 # Zato se oni ne otvaraju - prepakivanje u .zip je jedini cist put.
 NEPODRZANE_ARHIVE = (".rar", ".7z")
 
+# Arhiva u arhivi.
+NESTED_SEP = "!/"                                  # spoljni.zip!/crtez.svg
+MAX_DUBINA_UGNIJEZDENJA = 3                         # koliko duboko se ulazi (zip u zipu u zipu)
+MAX_UGNIJEZDENA_ARHIVA_BAJTOVA = 500 * 1024 * 1024  # unutrasnju arhivu vecu od ovoga ne ucitavamo
+
 
 def _vrsta(p: Path) -> str:
     """'zip' | 'tar' | '' - po imenu fajla, ne po sadrzaju."""
@@ -41,6 +53,20 @@ def _vrsta(p: Path) -> str:
     if ime.endswith(TAR_SLOZENI) or ime.endswith(TAR_EXT) or ime.endswith((".gz", ".bz2", ".xz")):
         return "tar"
     return ""
+
+
+def _vrsta_ugnijezdene(ime: str) -> str:
+    """Vrsta arhive po imenu UNOSA unutar druge arhive. Stroze od _vrsta:
+    bare .gz/.bz2/.xz se NE racuna kao tar (moze biti obican gzip jednog fajla)."""
+    low = ime.lower()
+    if low.endswith(NEPODRZANE_ARHIVE):
+        return ""                                   # .rar/.7z unutra se ne diraju
+    if low.endswith(ZIP_EXT):
+        return "zip"
+    if low.endswith(TAR_SLOZENI) or low.endswith(TAR_EXT):
+        return "tar"
+    return ""
+
 
 # Najveci pojedinacni crtez koji se vadi iz arhive. Ista granica kao za upload:
 # ako nesto ne bi proslo kroz formu, nema razloga da prodje ni ovuda.
@@ -84,11 +110,92 @@ def arhive_u_folderu(folder: str | Path, dubina: int = 1) -> list[dict]:
     return out
 
 
+# --- Citanje iz bilo kog izvora: putanja na disku ILI bajtovi u memoriji ---
+# Bajtovi se svaki put obmotaju u novi BytesIO, da vise citanja iz iste
+# unutrasnje arhive ne trose isti stream.
+
+def _tar_otvori(src):
+    if isinstance(src, (str, Path)):
+        return tarfile.open(str(src), "r:*")
+    return tarfile.open(fileobj=io.BytesIO(src), mode="r:*")
+
+
+def _unosi_arhive(src, vrsta) -> list[tuple[str, int, bool]]:
+    """(ime, bajtova, je_folder) za svaki unos. src je putanja ili bajtovi."""
+    if vrsta == "zip":
+        with zipfile.ZipFile(io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src) as z:
+            return [(i.filename, i.file_size, i.is_dir()) for i in z.infolist()]
+    with _tar_otvori(src) as t:
+        return [(m.name, m.size, not m.isfile()) for m in t.getmembers()]
+
+
+def _bajtovi_unosa(src, vrsta, ime: str) -> bytes:
+    """Procitaj jedan unos iz arhive (src = putanja ili bajtovi) u memoriju."""
+    if vrsta == "zip":
+        with zipfile.ZipFile(io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src) as z:
+            try:
+                info = z.getinfo(ime)
+            except KeyError:
+                raise InvalidParam(f"u arhivi nema fajla '{ime}'") from None
+            if info.is_dir():
+                raise InvalidParam(f"'{ime}' je folder, ne fajl")
+            return z.read(info)
+    with _tar_otvori(src) as t:
+        try:
+            clan = t.getmember(ime)
+        except KeyError:
+            raise InvalidParam(f"u arhivi nema fajla '{ime}'") from None
+        if not clan.isfile():
+            raise InvalidParam(f"'{ime}' nije obican fajl")
+        tok = t.extractfile(clan)
+        if tok is None:
+            raise InvalidParam(f"'{ime}' se ne moze procitati iz arhive")
+        return tok.read()
+
+
+def _prikupi(src, vrsta, prefiks: str, dubina: int, unosi: list, stats: dict,
+            trazi: str, IMAGE_EXT, SUPPORTED_EXT) -> None:
+    """Sakupi crteze iz jedne arhive, ulazeci i u ugnijezdene arhive."""
+    for ime_u, velicina, je_folder in _unosi_arhive(src, vrsta):
+        if je_folder:
+            continue
+        nest = _vrsta_ugnijezdene(ime_u)
+        if nest and dubina < MAX_DUBINA_UGNIJEZDENJA:
+            # Ne ucitavaj ogromnu unutrasnju arhivu u memoriju (zip-bomba / GB zip).
+            if velicina and velicina > MAX_UGNIJEZDENA_ARHIVA_BAJTOVA:
+                continue
+            try:
+                podaci = _bajtovi_unosa(src, vrsta, ime_u)
+            except (InvalidParam, zipfile.BadZipFile, tarfile.TarError, OSError):
+                continue
+            try:
+                _prikupi(podaci, nest, prefiks + ime_u + NESTED_SEP, dubina + 1,
+                         unosi, stats, trazi, IMAGE_EXT, SUPPORTED_EXT)
+            except (zipfile.BadZipFile, tarfile.TarError, OSError):
+                continue
+            continue
+
+        stats["ukupno"] += 1
+        ext = Path(ime_u).suffix.lower()
+        if ext not in SUPPORTED_EXT:
+            continue
+        stats["podrzanih"] += 1
+        puno_ime = prefiks + ime_u
+        if trazi and trazi not in puno_ime.lower():
+            continue
+        # Paketi za laser nose i produktne fotografije. One se mogu gravirati,
+        # ali NISU crtez za rezanje - ako stoje u istom spisku, operater klikne
+        # fotografiju i dobije gravuru umjesto dijelova koji se sijeku.
+        vrsta_u = "slika" if ext in IMAGE_EXT else "crtez"
+        unosi.append({"ime": puno_ime, "bajtova": velicina, "ext": ext, "vrsta": vrsta_u})
+
+
 def spisak(zip_putanja: str | Path, filter_teksta: str = "") -> dict:
-    """Sta je u arhivi. Cita se samo spisak, ne i sadrzaj.
+    """Sta je u arhivi. Cita se samo spisak, ne i sadrzaj. Ulazi i u arhive unutar arhive.
 
     Vraca {"unosi": [...], "ukupno": n, "podrzanih": n, "preskoceno": n}
-    gdje je svaki unos {"ime", "bajtova", "ext"}.
+    gdje je svaki unos {"ime", "bajtova", "ext", "vrsta"}. Crtez iz unutrasnje
+    arhive nosi ime oblika 'spoljni.zip!/crtez.svg'.
     """
     from fabagent.core.converter import IMAGE_EXT, SUPPORTED_EXT
 
@@ -101,42 +208,22 @@ def spisak(zip_putanja: str | Path, filter_teksta: str = "") -> dict:
         raise InvalidParam(f"arhiva: '{p.suffix}' nije arhiva koju citam "
                            f"(idu .zip, .tar, .tar.gz, .tgz, .tar.bz2, .tar.xz)")
 
+    trazi = (filter_teksta or "").strip().lower()
+    unosi: list[dict] = []
+    stats = {"ukupno": 0, "podrzanih": 0}
     try:
-        if vrsta == "zip":
-            with zipfile.ZipFile(p) as z:
-                svi = [(i.filename, i.file_size, i.is_dir()) for i in z.infolist()]
-        else:
-            with tarfile.open(p, "r:*") as t:
-                svi = [(m.name, m.size, not m.isfile()) for m in t.getmembers()]
+        _prikupi(p, vrsta, "", 0, unosi, stats, trazi, IMAGE_EXT, SUPPORTED_EXT)
     except (zipfile.BadZipFile, tarfile.TarError) as exc:
         raise InvalidParam(f"arhiva: '{p.name}' je ostecena ili nije arhiva ({exc})") from None
     except OSError as exc:
         raise InvalidParam(f"arhiva: ne mogu otvoriti '{p.name}' ({exc})") from None
 
-    trazi = (filter_teksta or "").strip().lower()
-    unosi = []
-    podrzanih = 0
-    for ime_u, velicina, je_folder in svi:
-        if je_folder:
-            continue
-        ext = Path(ime_u).suffix.lower()
-        if ext not in SUPPORTED_EXT:
-            continue
-        podrzanih += 1
-        if trazi and trazi not in ime_u.lower():
-            continue
-        # Paketi za laser nose i produktne fotografije. One se mogu gravirati,
-        # ali NISU crtez za rezanje - ako stoje u istom spisku, operater klikne
-        # fotografiju i dobije gravuru umjesto dijelova koji se sijeku.
-        vrsta = "slika" if ext in IMAGE_EXT else "crtez"
-        unosi.append({"ime": ime_u, "bajtova": velicina, "ext": ext, "vrsta": vrsta})
-
     # Crtezi prvi, fotografije na kraj.
     unosi.sort(key=lambda x: (x["vrsta"] != "crtez", x["ime"].lower()))
     crteza = sum(1 for u in unosi if u["vrsta"] == "crtez")
-    return {"unosi": unosi, "ukupno": len(svi), "podrzanih": podrzanih,
+    return {"unosi": unosi, "ukupno": stats["ukupno"], "podrzanih": stats["podrzanih"],
             "crteza": crteza, "slika": len(unosi) - crteza,
-            "preskoceno": len(svi) - podrzanih, "arhiva": p.name, "putanja": str(p)}
+            "preskoceno": stats["ukupno"] - stats["podrzanih"], "arhiva": p.name, "putanja": str(p)}
 
 
 def izvadi(zip_putanja: str | Path, ime: str) -> tuple[str, bytes]:
@@ -144,39 +231,33 @@ def izvadi(zip_putanja: str | Path, ime: str) -> tuple[str, bytes]:
 
     Ime se uzima iz spiska same arhive - ne gradi se od onoga sto je stiglo sa
     strane. Tako putanja tipa '../../nesto' ne moze proci, jer takvog imena u
-    spisku nema.
+    spisku nema. Ime moze biti i ugnijezdeno ('spoljni.zip!/crtez.svg') - tada se
+    prvo izvadi unutrasnja arhiva u memoriju pa iz nje crtez.
     """
     p = _provjeri_putanju(zip_putanja)
     mb = MAX_UNOS_BAJTOVA // (1024 * 1024)
     try:
-        if _vrsta(p) == "tar":
-            with tarfile.open(p, "r:*") as t:
-                try:
-                    clan = t.getmember(ime)
-                except KeyError:
-                    raise InvalidParam(f"u arhivi '{p.name}' nema fajla '{ime}'") from None
-                if not clan.isfile():
-                    raise InvalidParam(f"'{ime}' nije obican fajl")
-                if clan.size > MAX_UNOS_BAJTOVA:
-                    raise InvalidParam(f"'{ime}' je {clan.size / 1024 / 1024:.1f} MB, "
-                                       f"a granica je {mb} MB")
-                tok = t.extractfile(clan)
-                if tok is None:
-                    raise InvalidParam(f"'{ime}' se ne moze procitati iz arhive")
-                return Path(clan.name).name, tok.read()
-        with zipfile.ZipFile(p) as z:
-            try:
-                info = z.getinfo(ime)
-            except KeyError:
-                raise InvalidParam(f"u arhivi '{p.name}' nema fajla '{ime}'") from None
-            if info.is_dir():
-                raise InvalidParam(f"'{ime}' je folder, ne fajl")
-            if info.file_size > MAX_UNOS_BAJTOVA:
-                raise InvalidParam(f"'{ime}' je {info.file_size / 1024 / 1024:.1f} MB, "
-                                   f"a granica je {mb} MB")
-            data = z.read(info)
+        src = p
+        vrsta = _vrsta(p)
+        preostalo = ime
+        # Spusti se kroz sve ugnijezdene arhive do zadnje.
+        while NESTED_SEP in preostalo:
+            vanjski, preostalo = preostalo.split(NESTED_SEP, 1)
+            nest = _vrsta_ugnijezdene(vanjski)
+            if not nest:
+                raise InvalidParam(f"'{vanjski}' nije arhiva koju mogu otvoriti")
+            podaci = _bajtovi_unosa(src, vrsta, vanjski)
+            if len(podaci) > MAX_UGNIJEZDENA_ARHIVA_BAJTOVA:
+                raise InvalidParam(f"unutrasnja arhiva '{vanjski}' je prevelika")
+            src, vrsta = podaci, nest
+
+        data = _bajtovi_unosa(src, vrsta, preostalo)
     except (zipfile.BadZipFile, tarfile.TarError) as exc:
         raise InvalidParam(f"arhiva: '{p.name}' je ostecena ({exc})") from None
     except OSError as exc:
         raise OutputError(f"ne mogu procitati iz arhive: {exc}") from None
-    return Path(info.filename).name, data
+
+    if len(data) > MAX_UNOS_BAJTOVA:
+        raise InvalidParam(f"'{Path(preostalo).name}' je {len(data) / 1024 / 1024:.1f} MB, "
+                           f"a granica je {mb} MB")
+    return Path(preostalo).name, data
