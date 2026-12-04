@@ -41,8 +41,8 @@ def test_distinct_paths_outside_tolerance_kept():
     near = '<path d="M 10.2 10 L 60.2 10 L 60.2 60 L 10.2 60 Z" fill="none" stroke="#000"/>'
     res = fix_svg(_svg(SQUARE + near))
     assert len(res.layers["CUT"]) == 2          # 0.2 mm > 0.05 mm - nije duplikat
-    assert not res.production_ready              # ali krse min zid 1.5 mm
-    assert any("min zid" in b for b in res.report.blocking)
+    # min zid 1.5 mm nije izmjeren na materijalu (LASER_MIN_WALL_IZMJERENO=False): upozorenje, ne blokada
+    assert any("min zid" in w for w in res.report.warnings)
 
 
 def test_open_paths_joined_into_closed_contour():
@@ -79,6 +79,13 @@ def test_raster_rejected():
     with pytest.raises(ValidationFailed) as e:
         fix_svg(_svg('<g><image href="data:image/png;base64,AAAA" width="10" height="10"/></g>'))
     assert "ugradjenu sliku" in str(e.value) and "Upload" in str(e.value)
+
+
+def test_raster_uz_vektore_se_izbacuje():
+    res = fix_svg(_svg('<image href="a.png" width="10" height="10"/>'
+                       '<path d="M 10 10 L 50 10 L 50 50 L 10 50 Z" fill="none" stroke="#000"/>'))
+    assert any("slika" in w for w in res.report.warnings)
+    assert b"<image" not in res.svg if isinstance(res.svg, bytes) else "<image" not in res.svg
 
 
 @pytest.mark.parametrize("data", [b"nije xml", b"<html/>",
@@ -149,7 +156,9 @@ def test_use_element_blocking():
 
 def test_geometry_outside_document_blocking():
     res = fix_svg(_svg('<rect x="80" y="80" width="40" height="40" fill="none" stroke="#000"/>'))
-    assert not res.production_ready and any("izvan dokumenta" in b for b in res.report.blocking)
+    # Dokument se poravnava po stvarnom sadrzaju (CorelDRAW upise A4 u zaglavlje) - nije blokada
+    assert res.width_mm == pytest.approx(120.0) and res.height_mm == pytest.approx(120.0)
+    assert any("poravnat" in f for f in res.report.fixes)
 
 
 def test_obican_doctype_bez_unutrasnjih_deklaracija_prolazi():
@@ -170,3 +179,13 @@ def test_doctype_sa_unutrasnjim_podskupom_i_dalje_pada():
            b'<svg xmlns="http://www.w3.org/2000/svg"/>')
     with pytest.raises(ValidationFailed):
         fix_svg(svg, "zlo.svg")
+
+
+def test_duplikat_gustih_kontura_ne_trosi_gigabajte():
+    """Vendorski SVG ima konture od desetina hiljada tacaka; dedupe ne smije praviti matricu tacke x segmenti."""
+    import numpy as np
+    from fabagent.core.svg_fixer import _is_duplicate
+    t = np.linspace(0, 2 * np.pi, 20000, endpoint=False)
+    krug = np.c_[50 + 40 * np.cos(t), 50 + 40 * np.sin(t)]
+    assert _is_duplicate(krug, krug.copy(), True, True)
+    assert not _is_duplicate(krug, krug * 1.01, True, True)

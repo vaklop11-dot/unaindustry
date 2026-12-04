@@ -19,7 +19,7 @@
   const NEW_LAYER = {mode: "Line", speed: 6000, power: 20, passes: 1, interval: 0.1, output: true, show: true};
   const NEW_IMAGE = {mode: "dither", algorithm: CFG.dither.includes("jarvis") ? "jarvis" : CFG.dither[0], threshold: 128, negative: false};
   const S = {tool: "select", layer: 0, layers: {}, order: [], undo: [], redo: [], clip: null, node: null, draw: null,
-             pan: null, space: false, busy: false, images: new Map(), layerSig: ""};
+             pan: null, space: false, busy: false, images: new Map(), layerSig: "", job: null};
 
   fabric.Object.NUM_FRACTION_DIGITS = 8;    // bez ovoga se pri cuvanju/undo sve zaokruzuje na 0.01 (gubi se tacnost)
   fabric.Object.prototype.set({objectCaching: false, strokeUniform: true, transparentCorners: false, cornerColor: "#4d8dff",
@@ -284,7 +284,10 @@
     return objs;
   }
   const snapshot = () => JSON.stringify({layers: S.layers, order: S.order, objects: exportObjects(false)});
-  function projectData() { return {app: "FabAgent", version: 1, bed: CFG.bed, layers: S.layers, order: S.order, objects: exportObjects(true)}; }
+  function projectData() { return {app: "FabAgent", version: 1, bed: CFG.bed, layers: S.layers, order: S.order, job: S.job || null, objects: exportObjects(true)}; }
+  function saveLocal() {              // automatsko cuvanje u browseru: crtez + posao na koji je vezan
+    try { localStorage.setItem("fabagent.radni", JSON.stringify(projectData())); } catch (e) { /* pun prostor - bez automatskog cuvanja */ }
+  }
   function restore(data, done) {
     exitNode(true);
     const unpack = (o) => { if (o.type === "image" && S.images.has(o.src)) o.src = S.images.get(o.src); (o.objects || []).forEach(unpack); };
@@ -310,7 +313,7 @@
       S.undo.push(s);
       if (S.undo.length > UNDO_MAX) S.undo.shift();
       S.redo = [];
-      try { localStorage.setItem("fabagent.radni", JSON.stringify(projectData())); } catch (e) { /* pun prostor - bez automatskog cuvanja */ }
+      saveLocal();
     }
     refresh();
   }
@@ -871,6 +874,8 @@
     $("ws-img-mode").value = o.mode; $("ws-img-alg").value = o.algorithm; $("ws-img-thr").value = o.threshold; $("ws-img-neg").checked = !!o.negative;
     $("ws-img-alg-wrap").hidden = o.mode !== "dither";
     $("ws-img-thr-wrap").hidden = o.mode !== "threshold";
+    $("ws-img-min-wrap").hidden = o.mode !== "grayscale";
+    $("ws-img-min").value = o.power_min_pct || 0;
   }
   (function imagePanel() {
     const names = {threshold: "prag (crno/bijelo)", dither: "dither (tačkice)", grayscale: "sivi tonovi (snaga)"};
@@ -880,10 +885,12 @@
       const objs = sel();
       if (objs.length !== 1 || objs[0].type !== "image") return;
       const thr = parseInt($("ws-img-thr").value, 10);
-      objs[0].imgOpts = {mode: $("ws-img-mode").value, algorithm: $("ws-img-alg").value, threshold: Number.isNaN(thr) ? "" : thr, negative: $("ws-img-neg").checked};
+      const pmin = parseFloat($("ws-img-min").value);
+      objs[0].imgOpts = {mode: $("ws-img-mode").value, algorithm: $("ws-img-alg").value, threshold: Number.isNaN(thr) ? "" : thr,
+                         negative: $("ws-img-neg").checked, power_min_pct: Number.isNaN(pmin) ? 0 : pmin};
       updateImagePanel(); commit();
     };
-    ["ws-img-mode", "ws-img-alg", "ws-img-thr", "ws-img-neg"].forEach((id) => $(id).addEventListener("change", upd));
+    ["ws-img-mode", "ws-img-alg", "ws-img-thr", "ws-img-neg", "ws-img-min"].forEach((id) => $(id).addEventListener("change", upd));
   })();
   function addImage(url) {
     fabric.Image.fromURL(url, (img) => {
@@ -1024,8 +1031,79 @@
   }
   function loadProject(data) {
     if (!data || data.app !== "FabAgent" || !Array.isArray(data.objects)) { say("Ovo nije FabAgent projekat.", "err"); return; }
-    restore(data, () => { S.undo = []; S.redo = []; commit(); zoomFit(); say("Projekat je otvoren.", "ok"); });
+    restore(data, () => { S.job = data.job || null; S.undo = []; S.redo = []; commit(); zoomFit(); renderJobBar(); refreshJob(); say("Projekat je otvoren.", "ok"); });
   }
+
+  // ------------------------------------------------------------------ posao iz razgovora / uploada
+  // Radni ekran je vezan za posao: razgovor ga napravi, ovdje se gleda, doradjuje i ODOBRAVA, pa ide na laser.
+  function renderJobBar() {
+    const j = S.job, bar = $("ws-jobbar");
+    bar.hidden = !j;
+    if (!j) return;
+    const ok = j.status === "approved";
+    $("ws-job-name").textContent = j.slug || j.id;
+    const b = $("ws-job-status");
+    b.textContent = ok ? "odobreno" : "nije odobreno";
+    b.className = "ws-badge " + (ok ? "ok" : "busy");
+    $("ws-job-approve").hidden = ok;
+    $("ws-job-hist").href = `/history/${encodeURIComponent(j.id)}`;
+  }
+  async function refreshJob() {         // status posla se cita sa servera (moze biti odobren na drugoj stranici)
+    if (!S.job) return;
+    try {
+      const r = await fetch(`/api/jobs/${encodeURIComponent(S.job.id)}`, {cache: "no-store"});
+      const o = await r.json();
+      if (!o.ok) { say(`Posao ${S.job.id} više ne postoji u Istoriji - crtež ostaje, ali nije vezan za posao.`, "err"); S.job = null; }
+      else S.job.status = o.status;
+    } catch (e) { /* server nedostupan - ostaje zadnje poznato stanje */ }
+    saveLocal(); renderJobBar();
+  }
+  async function approveJob() {
+    if (!S.job) return;
+    try {
+      const out = await api(`/api/jobs/${encodeURIComponent(S.job.id)}/approve`, {});
+      S.job.status = out.status || "approved";
+      saveLocal(); renderJobBar();
+      say("Posao je odobren. Frame, pa Start.", "ok");
+    } catch (e) { say(`Odobravanje: ${e.message}`, "err"); }
+  }
+  async function fetchJob(id) {
+    const r = await fetch(`/api/ws/job/${encodeURIComponent(id)}`, {cache: "no-store"});
+    const out = await r.json();
+    if (!out.ok) throw new Error(String(out.message || out.error || "greška").replace(/^\[[^\]]*\]\s*/, ""));
+    return out;
+  }
+  async function importJob(out) {
+    exitNode(true);
+    canvas.discardActiveObject();
+    canvas.remove(...canvas.getObjects());
+    S.layers = {}; S.order = [];
+    out.layers.forEach((L) => {
+      S.layers[L.index] = {mode: L.mode, speed: L.speed, power: L.power, passes: L.passes, interval: L.interval, output: L.output, show: L.show};
+      S.order.push(L.index);
+    });
+    const made = out.items.map((it) => mkPath(U.parsePath(it.d), it.layer));
+    for (const im of out.images) {
+      const img = await new Promise((res) => fabric.Image.fromURL(im.data, (x) => res(x && x.width ? x : null)));
+      if (!img) { say("Slika posla se ne može učitati.", "err"); continue; }
+      img.set({left: im.w_mm / 2, top: im.h_mm / 2, scaleX: im.w_mm / img.width, scaleY: im.h_mm / img.height,
+               lay: im.layer, imgOpts: Object.assign({}, im.opts), objectCaching: false});
+      made.push(img);
+    }
+    if (!made.length) throw new Error("posao nema nijednog oblika ni slike");
+    made.forEach((o) => { prep(o); canvas.add(o); });
+    S.job = out.job;
+    S.layerSig = "";
+    S.undo = []; S.redo = [];
+    commit(); zoomFit(); renderJobBar();
+    const b = boundsOf(made);
+    say(`Posao "${out.job.slug}" je učitan sa postavkama slojeva iz razgovora/preseta (${out.notes[0].replace("postavke slojeva: ", "")}). ` +
+        `Crtež je na mjestu iz posla (gornji lijevi ugao stola), ${r2(b.w)} × ${r2(b.h)} mm - pomjeri ga gdje ide materijal. ` +
+        (out.job.status === "approved" ? "" : "Posao još nije odobren (dugme Odobri posao).") +
+        (out.warnings.length ? " Upozorenja: " + out.warnings.join("; ") : ""), out.warnings.length ? "err" : "ok");
+  }
+  $("ws-job-approve").addEventListener("click", approveJob);
+  $("ws-job-detach").addEventListener("click", () => { S.job = null; saveLocal(); renderJobBar(); say("Crtež više nije vezan za posao."); });
 
   // ------------------------------------------------------------------ podaci za laser
   function buildDoc(onlySelected) {
@@ -1036,7 +1114,8 @@
       if (l.type === "image") {
         const io = l.imgOpts || NEW_IMAGE;
         images.push({layer: lay, corners: imageCorners(l).map((p) => [r4(p[0]), r4(p[1])]), data: l.getSrc(), mode: io.mode,
-                     algorithm: io.algorithm, threshold: io.threshold === "" ? null : io.threshold, negative: !!io.negative});
+                     algorithm: io.algorithm, threshold: io.threshold === "" ? null : io.threshold, negative: !!io.negative,
+                     power_min_pct: io.power_min_pct || 0});
       } else polysOf(l).forEach((p) => shapes.push({layer: lay, closed: p.closed, points: p.pts.map((q) => [r4(q[0]), r4(q[1])])}));
     }));
     used.forEach(ensureLayer);
@@ -1050,7 +1129,7 @@
 
   // ------------------------------------------------------------------ dugmad i tastatura
   const on = (id, fn) => $(id).addEventListener("click", fn);
-  on("ws-new", () => { if (!allObjs().length || window.confirm("Obrisati sve sa platna i početi novi crtež?")) { exitNode(true); canvas.discardActiveObject(); canvas.remove(...canvas.getObjects()); commit(); say("Novi crtež."); } });
+  on("ws-new", () => { if (!allObjs().length || window.confirm("Obrisati sve sa platna i početi novi crtež?")) { exitNode(true); canvas.discardActiveObject(); canvas.remove(...canvas.getObjects()); S.job = null; renderJobBar(); commit(); say("Novi crtež."); } });
   on("ws-open", () => $("ws-file-project").click());
   on("ws-save", () => { exitNode(); download("crtez.fabagent", JSON.stringify(projectData())); say("Projekat je sačuvan u folder Preuzimanja (crtez.fabagent).", "ok"); });
   on("ws-import", () => $("ws-file").click());
@@ -1104,7 +1183,8 @@
   // ------------------------------------------------------------------ pokretanje
   window.fabWS = {canvas, S, CFG, PALETTE, say, api, sel, allObjs, leaves, boundsOf, polysOf, closedRings, worldCmds, flatten, mkPath,
                   addShape, rectCmds, ellipseCmds, commit, undo, redo, setTool, setLayer, buildDoc, importSvgText, addImage, projectData,
-                  loadProject, boolOp, enterNode, exitNode, nodeInsert, nodeDelete, reselect, transformSelection, zoomFit, download};
+                  loadProject, boolOp, enterNode, exitNode, nodeInsert, nodeDelete, reselect, transformSelection, zoomFit, download,
+                  importJob, approveJob, refreshJob, renderJobBar};
   resize();
   zoomFit();
   setTool("select");
@@ -1113,22 +1193,46 @@
   // se ucitava ovdje, da operater odmah vidi sta ce se raditi i odavde se
   // povezuje na masinu. Bez ovoga se lanac razgovor -> radna povrsina -> laser
   // prekidao i crtez je ostajao samo u istoriji.
-  if (CFG && CFG.ucitaj) {
-    fetch(CFG.ucitaj)
-      .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
-      .then((t) => importSvgText(t, {}))
-      .then(() => {
-        S.undo = []; S.redo = []; commit(); zoomFit();
-        const uk = (CFG.listovi || []).length;
-        say(uk > 1 ? `Učitan posao, ploča ${CFG.list} od ${uk}. Ostale ploče: dugme "Ploča" gore desno.`
-                   : "Posao je učitan. Poveži se na laser i pokreni.", "ok");
-      })
-      .catch((e) => say("Posao se nije mogao učitati: " + e.message, "err"));
-  } else {
+  (async function boot() {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem("fabagent.radni") || "null"); } catch (e) { saved = null; }
-    if (saved && saved.app === "FabAgent" && Array.isArray(saved.objects) && saved.objects.length) {
-      restore(saved, () => { S.undo = []; S.redo = []; commit(); say("Vraćen je posljednji crtež (automatski sačuvan u ovom browseru)."); });
-    } else commit();
-  }
+    const hasSaved = !!(saved && saved.app === "FabAgent" && Array.isArray(saved.objects) && saved.objects.length);
+    const jobId = (new URLSearchParams(location.search).get("job") || "").trim();
+    const restoreSaved = (poruka) => new Promise((res) => restore(saved, () => {
+      S.job = saved.job || null;
+      S.undo = []; S.redo = []; commit(); renderJobBar(); refreshJob();
+      say(poruka || "Vraćen je posljednji crtež (automatski sačuvan u ovom browseru).");
+      res();
+    }));
+    if (jobId && hasSaved && saved.job && saved.job.id === jobId) {         // isti posao: uradjeno se ne dira
+      await restoreSaved("Nastavljen je rad na ovom poslu - sve što je urađeno na radnom ekranu je sačuvano.");
+      return;
+    }
+    let greska = "";
+    if (jobId) {
+      try {
+        const out = await fetchJob(jobId);
+        if (hasSaved && !window.confirm(`Radni ekran već ima crtež. Zamijeniti ga poslom "${out.job.slug}"?\n(Odustani = ostaje dosadašnji crtež.)`)) {
+          await restoreSaved();
+          return;
+        }
+        await importJob(out);
+        return;
+      } catch (e) { greska = e.message; }
+    }
+    if (jobId && CFG && CFG.ucitaj) {         // posao sa vise ploca: SVG list se ucitava kao crtez, bez postavki slojeva
+      try {
+        const r = await fetch(CFG.ucitaj);
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        await importSvgText(await r.text(), {});
+        S.job = {id: jobId, slug: jobId, status: ""};
+        S.undo = []; S.redo = []; commit(); zoomFit(); renderJobBar(); refreshJob();
+        const uk = (CFG.listovi || []).length;
+        say(uk > 1 ? `Učitan posao, ploča ${CFG.list} od ${uk}. Ostale ploče: dugme "Ploča" gore desno.` : "Posao je učitan. Poveži se na laser i pokreni.", "ok");
+        return;
+      } catch (e) { greska = e.message; }
+    }
+    if (hasSaved) await restoreSaved(); else commit();
+    if (greska) say(`Posao ${jobId} se nije mogao učitati: ${greska}`, "err");
+  })();
 })();

@@ -21,6 +21,7 @@ class Part:
     cut: list[np.ndarray]                       # CUT konture (vanjska + rupe)
     engrave: list[np.ndarray] = field(default_factory=list)
     allow_rotate: bool = True
+    lines: list[np.ndarray] = field(default_factory=list)   # otvorene linije dekora (SCORE), ne utjecu na raspored
 
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         pts = np.vstack(self.cut + self.engrave)

@@ -82,7 +82,7 @@ def test_fill_layer_scanlines():
     burn = [m for m in moves(res.text) if m[0] == 1 and m[3] == 300]
     assert len(burn) == 20                                                # 10 mm / 0.5 mm
     assert {round(abs(m[1] - 25.0), 3) for m in burn} == {5.0}            # svaki red pali do ruba kvadrata
-    over = C.ENGRAVE_OVERSCAN_MM
+    over = C.engrave_overscan_mm(10.0)                                    # 600 mm/min = 10 mm/s
     xs = [m[1] for m in moves(res.text)[:-1]]
     assert min(xs) == pytest.approx(20 - over) and max(xs) == pytest.approx(30 + over)
     assert len(res.stats["warnings"]) == 1 and "otvorenih" in res.stats["warnings"][0]
@@ -101,8 +101,8 @@ def test_bounds_and_errors():
         W.generate({"layers": [layer()], "shapes": [square(390, 10, 20)]})
     assert "izlazi izvan radne povrsine" in str(e.value)
     with pytest.raises(OutOfRange):                                       # prelet popune izlazi lijevo
-        W.generate({"layers": [layer(mode="Fill")], "shapes": [square(1, 10, 20)]})
-    W.generate({"layers": [layer()], "shapes": [square(1, 10, 20)]})      # ista pozicija kao linija je u redu
+        W.generate({"layers": [layer(mode="Fill")], "shapes": [square(0.2, 10, 20)]})      # prelet 0.5 mm pri 10 mm/s
+    W.generate({"layers": [layer()], "shapes": [square(0.2, 10, 20)]})    # ista pozicija kao linija je u redu
     with pytest.raises(MissingParam):
         W.generate({"layers": [layer(0)], "shapes": [square(10, 10, 5, lay=4)]})
     with pytest.raises(MissingParam):
@@ -165,7 +165,7 @@ def test_image_modes_and_limits():
         W.parse_images([dict(base, mode="grayscale", data="http://x/slika.png")])
     big = dict(base, mode="grayscale", corners=[[0, 0], [400, 0], [400, 400], [0, 400]])
     with pytest.raises(ValidationFailed):
-        W.image_power_map(W.parse_images([big])[0], 0.1)
+        W.image_power_map(W.parse_images([big])[0], 0.05)
 
 
 # ------------------------------------------------------------------ tekst

@@ -317,6 +317,10 @@ def create_app(data_dir: str | None = None, camera_source: str | None = None) ->
     def index(request: Request):
         return page(request, "index.html", {})
 
+    @app.get("/studio", response_class=HTMLResponse)
+    def studio(request: Request):
+        return page(request, "studio.html", {})
+
     # ------------------------------------------------- test mreza materijala
     def _tm_brojevi(tekst: str) -> list[float]:
         return [x for x in (t.strip().replace(",", ".") for t in tekst.replace(";", ",").split(","))
@@ -635,22 +639,80 @@ def create_app(data_dir: str | None = None, camera_source: str | None = None) ->
                 "kreirana": getattr(calib, "created", ""), "sati": sati,
                 "izvor": camera.describe()}
 
-    def _zadnji_laserski():
-        """Zadnji napravljen laserski posao, da se iz razgovora moze skociti na masinu.
+    # Tekuci razgovor se cuva na disku (razgovor_tekuci.json u folderu podataka) pa ga ne gubi ni
+    # napustanje stranice ni ponovno pokretanje servera. Traje dok se posao ne napravi i ODOBRI,
+    # ili dok operater ne klikne "Novi razgovor".
+    def _razgovor_fajl() -> Path:
+        return store.jobs_dir.parent / "razgovor_tekuci.json"
 
-        Svako otvaranje razgovora pocinje nov - to je namjerno. Ali posao
-        napravljen maloprije ne smije ostati bez poveznice: bez ovoga ga
-        operater trazi po istoriji dok stoji uz masinu.
-        """
+    def _razgovor_zapis() -> dict | None:
+        try:
+            zapis = json.loads(_razgovor_fajl().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return zapis if isinstance(zapis, dict) and isinstance(zapis.get("stanje"), dict) else None
+
+    def _razgovor_spremi(stanje, token="", fajl_ime="", job_id="") -> None:
+        job_id = job_id or str((_razgovor_zapis() or {}).get("job_id") or "")
+        zapis = {"stanje": stanje.kao_dict(), "token": token, "fajl_ime": fajl_ime, "job_id": job_id}
+        p = _razgovor_fajl()
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(zapis, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(p)
+
+    def _razgovor_zavrsi() -> None:
+        _razgovor_fajl().unlink(missing_ok=True)
+
+    def _razgovor_ucitaj() -> dict | None:
+        """Spremljeni razgovor, ili None ako ga nema ili je zavrsen (posao odobren / obrisan)."""
+        zapis = _razgovor_zapis()
+        if zapis is None:
+            return None
+        job_id = str(zapis.get("job_id") or "")
+        if job_id:
+            try:
+                if store.get(job_id).get("status") == STATUS_APPROVED:
+                    return None
+            except FabError:
+                return None
+        return zapis
+
+    def _upisi_dogovorene_slojeve(job_id: str, stanje) -> str:
+        """Brzina, snaga i prolazi koje je operater dogovorio u razgovoru upisuju se u postavke slojeva
+        posla. Bez ovoga ih posao ne poznaje i ostaju polazne vrijednosti iz preseta. Vraca poruku
+        greske ili prazan tekst."""
+        from fabagent.core import razgovor as Rz
+        izmjene: dict = {}
+        for kljuc, zapis in stanje.masina.items():
+            if zapis.get("iz") == "preset":
+                continue                            # preset je ionako polazna vrijednost posla
+            sloj, _, polje = kljuc.partition(".")
+            if polje in Rz.PRESET_POLJE:
+                izmjene.setdefault(sloj, {})[Rz.PRESET_POLJE[polje]] = zapis["vrijednost"]
+        if not izmjene:
+            return ""
+        try:
+            postavke, _ = store.layer_settings(store.get(job_id))
+            spojeno = {s: dict(v, **izmjene.get(s, {})) for s, v in postavke.items()}
+            store.save_layer_settings(job_id, spojeno)
+        except FabError as exc:
+            return str(exc)
+        return ""
+
+    def _zadnji_laserski():
+        """Zadnji napravljen laserski posao, da se iz razgovora moze skociti na masinu."""
         try:
             laserski = [j for j in store.list() if store.is_laser_job(j)]
         except Exception:                          # noqa: BLE001
             return None
         return laserski[0] if laserski else None
 
-    def razgovor_page(request, stanje, token="", fajl_ime="", banner=None, status=200):
+    def razgovor_page(request, stanje, token="", fajl_ime="", banner=None, status=200,
+                      spremi=True, nastavljen=False):
         from fabagent.core import razgovor as Rz
         from fabagent.core.converter import SUPPORTED_EXT
+        if spremi:
+            _razgovor_spremi(stanje, token, fajl_ime)
         kamera = kamera_stanje()
         blokade, upozorenja = Rz.provjera_prije_starta(stanje, kamera)
         pitanje = Rz.sljedece_pitanje(stanje)
@@ -662,13 +724,33 @@ def create_app(data_dir: str | None = None, camera_source: str | None = None) ->
                "parametri": Rz.parametri_masine(stanje), "blokade": blokade,
                "upozorenja": upozorenja, "teme": [n for n, _, _ in Rz.ZNANJE],
                "spremno": stanje.faza == "gotovo" and not blokade,
-               "zadnji_posao": _zadnji_laserski()}
+               "nastavljen": nastavljen, "zadnji_posao": _posao_razgovora() or _zadnji_laserski()}
         return page(request, "razgovor.html", ctx, status)
 
+    def _posao_razgovora():
+        """Posao koji je napravljen iz OVOG razgovora (ako postoji)."""
+        job_id = str((_razgovor_zapis() or {}).get("job_id") or "")
+        if not job_id:
+            return None
+        try:
+            return store.get(job_id)
+        except FabError:
+            return None
+
     @app.get("/razgovor", response_class=HTMLResponse)
-    def razgovor_novi(request: Request):
+    def razgovor_novi(request: Request, novi: str = ""):
         from fabagent.core import razgovor as Rz
-        return razgovor_page(request, Rz.novo())
+        if novi:
+            _razgovor_zavrsi()
+            return razgovor_page(request, Rz.novo(), spremi=False)
+        zapis = _razgovor_ucitaj()
+        if zapis is None:
+            return razgovor_page(request, Rz.novo(), spremi=False)
+        token = str(zapis.get("token") or "")
+        if token and not (_pending_dir() / token).is_dir():
+            token = ""                              # privremeni fajl je u medjuvremenu nestao
+        return razgovor_page(request, Rz.iz_dicta(zapis["stanje"]), token,
+                             str(zapis.get("fajl_ime") or ""), spremi=False, nastavljen=True)
 
     @app.post("/razgovor", response_class=HTMLResponse)
     async def razgovor_korak(request: Request):
@@ -739,8 +821,12 @@ def create_app(data_dir: str | None = None, camera_source: str | None = None) ->
         except FabError as exc:
             return razgovor_page(request, stanje, token, fajl_ime,
                                  banner=error_view(exc)[0], status=HTTP_UNPROCESSABLE)
-        from fabagent.web.api import result_template
-        return page(request, result_template(job), preview_ctx(job))
+        greska = _upisi_dogovorene_slojeve(job["job_id"], stanje)
+        if greska:
+            stanje.kaze("asistent", f"Posao je napravljen, ali dogovorene brzine/snage nisam mogao upisati: {greska}")
+        _razgovor_spremi(stanje, token, fajl_ime, job["job_id"])
+        # Sto napravi asistent ide na radnu povrsinu: tamo se posao gleda, doradjuje i salje na laser.
+        return RedirectResponse(f"/radni?job={job['job_id']}", status_code=303)
 
     # ------------------------------------------------------- radni nalog
     @app.get("/jobs/{job_id}/uputstvo", response_class=HTMLResponse)
@@ -1076,7 +1162,7 @@ def create_app(data_dir: str | None = None, camera_source: str | None = None) ->
     from fabagent.web import api as _api
     _api.register(app, store, page, error_view, preview_ctx)
     from fabagent.web import workspace_api as _ws
-    _ws.register(app, page)
+    _ws.register(app, page, store)
 
     @app.get("/favicon.ico")
     def favicon():

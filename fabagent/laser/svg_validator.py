@@ -28,8 +28,18 @@ def _tag(el: ET.Element) -> str:
 
 def parse_path_d(d: str) -> list[np.ndarray]:
     """Parsira 'M x y L x y ... Z' u listu zatvorenih kontura. Druge komande -> ValueError."""
+    return _parse(d, allow_open=False)[0]
+
+
+def parse_path_d_open(d: str) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Kao parse_path_d, ali dozvoljava otvorene linije (samo SCORE): (zatvorene, otvorene)."""
+    return _parse(d, allow_open=True)
+
+
+def _parse(d: str, allow_open: bool) -> tuple[list[np.ndarray], list[np.ndarray]]:
     tokens = _TOKEN_RE.findall(d)
     rings: list[np.ndarray] = []
+    opened: list[np.ndarray] = []
     current: list[tuple[float, float]] = []
     i = 0
     cmd = None
@@ -46,7 +56,12 @@ def parse_path_d(d: str) -> list[np.ndarray]:
                 rings.append(np.array(current, dtype=float))
                 current = []
             elif t == "M" and current:
-                raise ValueError("otvorena kontura (M bez prethodnog Z) - CUT/ENGRAVE moraju biti zatvoreni")
+                if not allow_open:
+                    raise ValueError("otvorena kontura (M bez prethodnog Z) - CUT/ENGRAVE moraju biti zatvoreni")
+                if len(current) < 2:
+                    raise ValueError("otvorena linija sa manje od 2 tacke")
+                opened.append(np.array(current, dtype=float))
+                current = []
             continue
         if cmd not in ("M", "L"):
             raise ValueError("koordinata bez komande")
@@ -56,8 +71,12 @@ def parse_path_d(d: str) -> list[np.ndarray]:
         i += 2
         cmd = "L"
     if current:
-        raise ValueError("putanja nije zatvorena (nedostaje Z)")
-    return rings
+        if not allow_open:
+            raise ValueError("putanja nije zatvorena (nedostaje Z)")
+        if len(current) < 2:
+            raise ValueError("otvorena linija sa manje od 2 tacke")
+        opened.append(np.array(current, dtype=float))
+    return rings, opened
 
 
 def _style(el: ET.Element) -> dict[str, str]:
@@ -143,15 +162,15 @@ def validate_svg_text(text: str) -> dict:
                     errors.append(f"{layer} putanja {el.get('id')}: stroke mora biti {color_of[layer]}")
                 if (st.get("fill") or "none").lower() != "none":
                     errors.append(f"{layer} putanja {el.get('id')}: fill mora biti none")
-            try:
-                rings = parse_path_d(el.get("d") or "")
+            try:   # otvorene linije dozvoljene samo u SCORE (dekorativna linija)
+                rings, otv = _parse(el.get("d") or "", allow_open=(layer == "SCORE"))
             except ValueError as exc:
                 errors.append(f"{layer} putanja {el.get('id')}: {exc}")
                 continue
-            if not rings:
+            if not rings and not otv:
                 errors.append(f"{layer} putanja {el.get('id')}: prazna putanja")
                 continue
-            design.add(layer, rings, el.get("id") or "")
+            design.add(layer, rings, el.get("id") or "", otvorene=otv)
     if errors:
         return {"ok": False, "errors": errors, "warnings": warnings}
     if not design.items:

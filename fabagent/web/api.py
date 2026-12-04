@@ -87,6 +87,75 @@ def register(app, store, page, error_view, preview_ctx) -> None:
                                                  "unit": p.unit} for p in spec.params}}
         return out
 
+    @app.get("/api/presets")
+    def api_presets():
+        from fabagent.laser.presets import PRESETS
+        return [preset.as_dict() for preset in PRESETS.values()]
+
+    @app.post("/api/kerf")
+    async def api_kerf(request: Request):
+        """{"paths": ["M...Z", ...], "kerf_mm": 0.2, "direction": "in"|"out"}."""
+        try:
+            body = await _json_body(request)
+            raw_paths = body.get("paths")
+            if not isinstance(raw_paths, list) or not all(isinstance(d, str) for d in raw_paths):
+                raise InvalidParam("paths mora biti lista SVG path stringova")
+            from svgpathtools import parse_path
+            from fabagent.core.kerf import offset_paths
+            result = offset_paths(
+                [parse_path(d) for d in raw_paths],
+                body.get("kerf_mm"),
+                body.get("direction"),
+            )
+        except FabError as exc:
+            return _err(exc)
+        except (TypeError, ValueError) as exc:
+            return JSONResponse({"ok": False, "error": "InvalidParam", "message": str(exc)},
+                                status_code=HTTP_UNPROCESSABLE)
+        except RuntimeError as exc:
+            return JSONResponse({"ok": False, "error": "DependencyUnavailable", "message": str(exc)},
+                                status_code=503)
+        return {"ok": True, "paths": [path.d() for path in result]}
+
+    @app.post("/api/slots")
+    async def api_slots(request: Request):
+        """Create slots from SVG text or use the legacy rectangle-dimensions request."""
+        try:
+            body = await _json_body(request)
+            if "svg" in body:
+                from fabagent.laser.slots import SlotGenerator, add_tabs_to_svg
+                svg = body.get("svg")
+                if not isinstance(svg, str) or not svg.strip():
+                    raise InvalidParam("svg mora biti neprazan SVG tekst")
+                try:
+                    generator = SlotGenerator(
+                        material_thickness_mm=body.get("material_thickness_mm", 3.0),
+                        slot_width_mm=body.get("slot_width_mm"),
+                    )
+                    result_svg = add_tabs_to_svg(
+                        svg,
+                        generator,
+                        n_tabs_per_side=body.get("n_tabs_per_side", 2),
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise InvalidParam(str(exc)) from exc
+                return {"ok": True, "svg": result_svg}
+
+            from fabagent.laser.slots import generate_slot_edges
+            result = generate_slot_edges(
+                rect_w=body.get("rect_w"),
+                rect_h=body.get("rect_h"),
+                material_mm=body.get("material_mm"),
+                slot_width_mm=body.get("slot_width_mm"),
+                n_tabs=body.get("n_tabs", 4),
+            )
+        except FabError as exc:
+            return _err(exc)
+        except (TypeError, ValueError) as exc:
+            return JSONResponse({"ok": False, "error": "InvalidParam", "message": str(exc)},
+                                status_code=HTTP_UNPROCESSABLE)
+        return {"ok": True, "paths": [path.d() for path in result]}
+
     @app.post("/api/build")
     async def api_build(request: Request):
         """{"type": "laser"|"print", "template": "...", "params": {...}, "use_defaults": false, "approve": false}"""
@@ -107,6 +176,28 @@ def register(app, store, page, error_view, preview_ctx) -> None:
             rec = store.create_preview(kind, template, params, use_defaults)
             if approve:
                 rec = store.approve(rec["job_id"])
+        except FabError as exc:
+            return _err(exc)
+        return job_summary(store, rec)
+
+    @app.post("/api/upload-svg")
+    async def api_upload_svg(request: Request):
+        """Create a laser job from SVG text: {"svg": "...", "filename": "design.svg", "materijal": "..."}."""
+        try:
+            body = await _json_body(request)
+            svg = body.get("svg")
+            filename = body.get("filename", "dizajn.svg")
+            materijal = body.get("materijal", "sperploca_3mm")
+            if not isinstance(svg, str) or not svg.strip():
+                raise InvalidParam("svg mora biti neprazan SVG tekst")
+            if len(svg.encode("utf-8")) > 5 * 1024 * 1024:
+                raise InvalidParam("SVG tekst ne smije biti veći od 5 MiB")
+            if (not isinstance(filename, str) or not filename.strip()
+                    or Path(filename).name != filename or Path(filename).suffix.lower() != ".svg"):
+                raise InvalidParam("filename mora biti naziv .svg datoteke bez putanje")
+            if not isinstance(materijal, str):
+                raise InvalidParam("materijal mora biti tekstualni ključ preseta")
+            rec = store.create_upload(filename, svg.encode("utf-8"), materijal)
         except FabError as exc:
             return _err(exc)
         return job_summary(store, rec)

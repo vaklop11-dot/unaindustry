@@ -19,7 +19,7 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 echo   Provjeravam pakete...
-".venv\Scripts\python.exe" -c "import fabagent, fastapi, uvicorn" >> "%LOG%" 2>&1
+".venv\Scripts\python.exe" -c "import fabagent, fastapi, uvicorn, pyclipper" >> "%LOG%" 2>&1
 if errorlevel 1 (
   echo GRESKA: nedostaju paketi. Detalji su u pokretanje.log
   type "%LOG%"
@@ -72,16 +72,16 @@ del "%TEMP%\fab_kod.txt" >nul 2>&1
 set "CH=C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"
 if not exist "%CH%" set "CH=C:\Program Files\Google\Chrome\Application\chrome.exe"
 if exist "%CH%" (
-  start "" "%CH%" "http://127.0.0.1:8000/razgovor"
+  start "" "%CH%" "http://127.0.0.1:8000/studio"
 ) else (
-  start "" "http://127.0.0.1:8000/razgovor"
+  start "" "http://127.0.0.1:8000/studio"
 )
 
 echo.
 echo   FabAgent radi:  http://127.0.0.1:8000/
 echo   Ucitan kod od:  %KOD%
 echo.
-echo   Razgovor sa asistentom:  /razgovor
+echo   Studio:                  /studio
 echo   Upravljanje laserom:     /machine
 echo.
 echo   Ako u navigaciji stoji drugo vrijeme od gornjeg, server je star -

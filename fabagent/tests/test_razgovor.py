@@ -146,8 +146,7 @@ def test_cijeli_tok_dolazi_do_gotovo():
 def test_kerf_kaze_da_nije_izmjeren():
     s = R.korak(_novo(), "rezi sperplocu 100 x 100 mm")
     tekst = R.odgovor_na_pitanje(s, "sta je kerf?")
-    assert "NEMA PODATKA" in tekst
-    assert "kalibracija_kerf" in tekst
+    assert "polazno" in tekst and "nije mjerena" in tekst      # kerf 0.1 je polazna, ne izmjerena vrijednost
 
 
 def test_kerf_cita_izmjerenu_vrijednost(monkeypatch):
@@ -557,7 +556,7 @@ def test_gravura_nudi_izmjerene_vrijednosti():
     assert round(op.speed_mm_s * 60) == 10000
     assert op.power_pct == 80
     assert op.passes == 1
-    assert op.line_interval_mm == 0.2
+    assert op.line_interval_mm == 0.1       # razmak mreze, operater 18.11.2026
 
 
 def test_asistent_kaze_da_je_gravura_izmjerena():
@@ -598,3 +597,40 @@ def test_mjerenja_su_u_znanju():
     tekst = R.odgovor_na_pitanje(R.novo(), "sta je mjereno na masini?")
     assert "10000" in tekst and "80" in tekst
     assert "250 mm/min -> 2 prolaza" in tekst
+
+
+def test_razgovor_vodi_na_sablon_lampion():
+    from fabagent.core import razgovor as Rz
+    s = Rz.korak(Rz.novo(), "napravi sklopivi lampion promjer 200 mm od sperploče 3 mm")
+    zadnji = s.dnevnik[-1]
+    assert "lampion" in zadnji["link"] and "promjer_mm=200" in zadnji["link"]
+    assert s.faza == "nalog" and not s.cekam
+
+
+def test_vektor_original_velicina_ne_trazi_sirinu():
+    """Zivi test: gotov SVG za rez - asistent je trazio sirinu u mm i nije razumio 'original'."""
+    s = R.novo()
+    s.fajl = "model.svg"
+    for odgovor in ("rez", "sperploca_3mm"):       # kao u zivom razgovoru: odgovor na postavljeno pitanje
+        s.cekam = R.sljedece_pitanje(s)["polje"]
+        s = R.korak(s, odgovor)
+    p = R.sljedece_pitanje(s)
+    assert p["polje"] == "sirina_mm" and "original" in p["pitanje"]
+    s.cekam = "sirina_mm"
+    s = R.korak(s, "original velicina")
+    assert s.odgovori.get(R.IZVORNA_VELICINA) is True
+    assert "sirina_mm" not in s.odgovori
+    nova = R.sljedece_pitanje(s)
+    assert nova is None or nova["polje"] not in ("sirina_mm", "visina_mm")
+    blokade, _ = R.provjera_prije_starta(s)
+    assert not any("Sirina" in b for b in blokade)
+    assert R.u_parametre(s).get("sirina_mm", "") == ""
+
+
+def test_raster_original_se_ne_prihvata_kao_sirina():
+    s = R.novo()
+    s.fajl = "slika.png"
+    s = R.korak(s, "gravura")
+    s.cekam = "sirina_mm"
+    s = R.korak(s, "original velicina")
+    assert not s.odgovori.get(R.IZVORNA_VELICINA)

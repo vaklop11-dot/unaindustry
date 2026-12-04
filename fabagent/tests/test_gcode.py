@@ -38,7 +38,7 @@ def test_circle_gcode_structure():
     lines = res.text.splitlines()
     assert "G21 ; mm" in lines and "G90 ; apsolutno" in lines
     assert lines.index("M5") < lines.index(f"{C.GRBL_LASER_MODE_CMD} S0")
-    assert lines[-3].startswith("M5")                       # laser ugasen na kraju
+    assert lines[-4].startswith("M5") and lines[-3].startswith("M9")   # laser ugasen, pa air assist, pa G0 X0 Y0, M2
     mv = moves(res.text)
     assert mv[0][0] == 0                                    # prvo brzi pomak (laser ugasen)
     g1 = [m for m in mv if m[0] == 1]
@@ -101,7 +101,7 @@ def test_frame_is_laser_off_only():
 
 def test_layer_settings_validation_and_preset():
     pre = preset_layer_settings(PRESETS["sperploca_3mm"])
-    assert set(pre) == {"CUT", "ENGRAVE", "SCORE"} and pre["ENGRAVE"]["interval_mm"] == 0.2   # IZMJERENO 15.11.2026
+    assert set(pre) == {"CUT", "ENGRAVE", "SCORE"} and pre["ENGRAVE"]["interval_mm"] == 0.1   # razmak mreze, operater 18.11.2026
     assert "CUT" not in preset_layer_settings(PRESETS["eloksirani_aluminij"])
     ok = parse_layer_settings(pre, ["CUT", "ENGRAVE"])
     assert ok["CUT"].s_value == 1000     # 100 % od S max 1000, IZMJERENO 15.11.2026,

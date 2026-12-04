@@ -1,7 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Razgovor{% endblock %}
 {% block content %}
-<h1 class="h4 mb-1">{{ t("Razgovor sa asistentom") }}</h1>
+<div class="d-flex align-items-baseline gap-3">
+  <h1 class="h4 mb-1">{{ t("Razgovor sa asistentom") }}</h1>
+  <a class="small ms-auto" href="/razgovor?novi=1"
+     onclick="return confirm('Početi novi razgovor? Ovaj se briše (napravljeni poslovi ostaju u Istoriji).')">{{ t("Novi razgovor") }}</a>
+</div>
 <p class="text-muted small mb-3">
   Piši svojim riječima. Asistent pita jedno po jedno i pamti dogovoreno. Možeš ga
   i prekinuti pitanjem — odgovori, pa se vrati na isto mjesto. Radi bez interneta:
@@ -10,6 +14,14 @@
 </p>
 
 {% if banner %}{% include "partials/error_banner.html" %}{% endif %}
+
+{% if nastavljen %}
+<div class="alert alert-info small d-flex flex-wrap gap-2 align-items-center" role="status">
+  <span>{{ t("Nastavljen je razgovor od ranije — ništa nije izgubljeno.") }}</span>
+  <a class="btn btn-sm btn-outline-secondary ms-auto" href="/razgovor?novi=1"
+     onclick="return confirm('Početi novi razgovor? Ovaj se briše (napravljeni poslovi ostaju u Istoriji).')">{{ t("Novi razgovor") }}</a>
+</div>
+{% endif %}
 
 {% if zadnji_posao %}
 <div class="alert alert-success small d-flex flex-wrap gap-2 align-items-center" role="alert">
@@ -30,6 +42,7 @@
             <div class="razgovor-balon {% if red.ko == 'operater' %}razgovor-ja{% else %}razgovor-on{% endif %}">
               <div class="small text-muted mb-1">{% if red.ko == 'operater' %}Ti{% else %}Asistent{% endif %}</div>
               <div style="white-space:pre-line">{{ red.tekst }}</div>
+              {% if red.link %}<a class="btn btn-primary btn-sm mt-2" href="{{ red.link }}">{{ red.link_tekst }}</a>{% endif %}
             </div>
           </div>
           {% endfor %}

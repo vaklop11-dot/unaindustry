@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from pathlib import Path
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse
@@ -43,7 +44,62 @@ def _shrink_for_trace(raw: bytes) -> bytes:
     return cv2.imencode(".png", small)[1].tobytes()
 
 
-def register(app, page) -> None:
+LAYER_INDEX = {"ENGRAVE": 0, "SCORE": 1, "CUT": 2}      # kao boje u LightBurn-u: C00 crno, C01 plavo, C02 crveno
+IMAGE_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp"}
+
+
+def _job_for_workspace(store, job_id: str) -> dict:
+    """Posao iz razgovora/uploada -> sadrzaj za Radni ekran: oblici ili slika, plus postavke slojeva.
+    Koordinate ostaju kakve su u poslu (gornji lijevi ugao dokumenta = gornji lijevi ugao stola)."""
+    from fabagent.laser.svg_builder import rings_to_d
+    rec = store.get(job_id)
+    if rec["type"] not in ("laser", "upload", "raster"):
+        raise InvalidParam(f"posao '{rec['type']}' se ne otvara na radnom ekranu (samo vektorski i slika za graviranje)")
+    postavke, izvor = store.layer_settings(rec)
+    layers = []
+    for ime in (n for n in C.LAYER_EXECUTION_ORDER if n in postavke):
+        s = postavke[ime]
+        layers.append({"index": LAYER_INDEX[ime], "name": ime, "mode": "Fill" if s["mode"] == "Engrave" else "Line",
+                       "speed": round(float(s["speed_mm_s"]) * 60.0, 3), "power": float(s["power_pct"]),
+                       "passes": int(s["passes"]), "interval": float(s.get("interval_mm") or 0.1),
+                       "output": True, "show": True})
+    notes = [f"postavke slojeva: {izvor}"] + list(rec.get("notes") or [])
+    out = {"ok": True, "layers": layers, "items": [], "images": [], "notes": notes, "warnings": list(rec.get("warnings") or []),
+           "job": {"id": rec["job_id"], "slug": rec.get("slug", ""), "template": rec.get("template", ""),
+                   "type": rec["type"], "status": rec.get("status", "")}}
+    if rec["type"] == "raster":
+        nx, ny = rec["raster"]["pixels"]
+        step = float(rec["raster"]["interval_mm"])
+        izvor_ime = (rec.get("sources") or [""])[0]
+        raw = store.file_path(job_id, izvor_ime).read_bytes()
+        p = rec["params"]
+        mode = p.get("mode") or "grayscale"
+        out["images"].append({
+            "data": f"data:{IMAGE_MIME.get(Path(izvor_ime).suffix.lower(), 'image/png')};base64," + base64.b64encode(raw).decode(),
+            "layer": LAYER_INDEX["ENGRAVE"], "w_mm": round(nx * step, 4), "h_mm": round(ny * step, 4),
+            "opts": {"mode": mode, "algorithm": p.get("algorithm") or "jarvis",
+                     "threshold": int(p.get("threshold") if p.get("threshold") is not None else 128),
+                     "negative": bool(p.get("negative")),
+                     "power_min_pct": float(p.get("power_min_pct") or 0.0)}})
+        return out
+    designs = store.designs(rec)
+    if len(designs) != 1:
+        raise InvalidParam("posao ima vise ploca - otvori ga sa stranice Laser (raspored ploca je automatski)")
+    out["doc_mm"] = [designs[0].width, designs[0].height]
+    out["on_bed"] = bool(store.on_bed(rec))
+    out["items"] = [{"d": rings_to_d(it.rings), "layer": LAYER_INDEX[it.layer], "label": it.label}
+                    for it in designs[0].items if it.rings]
+    return out
+
+
+def register(app, page, store) -> None:
+    @app.get("/api/ws/job/{job_id}")
+    def ws_job(job_id: str):
+        try:
+            return _job_for_workspace(store, job_id)
+        except FabError as exc:
+            return _err(exc)
+
     def _listovi_posla(job_id: str) -> list[str]:
         """URL-ovi svih SVG listova jednog posla, redom.
 
@@ -51,8 +107,7 @@ def register(app, page) -> None:
         Bez ovoga operater zavrsi razgovor i nema gdje dalje - crtez ostane u
         istoriji, a radna povrsina prazna.
         """
-        from fabagent.web.app import store                      # noqa: PLC0415
-        job = store.get(job_id)
+        job = app.state.store.get(job_id)
         listovi = job.get("sheets")
         if not listovi:
             svgs = [n for n in job.get("outputs", []) if n.endswith(".svg")]

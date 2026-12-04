@@ -40,6 +40,15 @@ def rings_to_d(rings: list[np.ndarray]) -> str:
     return " ".join(parts)
 
 
+def open_to_d(lines: list[np.ndarray]) -> str:
+    parts = []
+    for ln in lines:
+        pts = [f"{_fmt(x)} {_fmt(y)}" for x, y in ln]
+        if len(pts) >= 2:
+            parts.append("M " + pts[0] + " L " + " ".join(pts[1:]))
+    return " ".join(parts)
+
+
 def design_to_svg(design: LaserDesign, title: str, description: str) -> str:
     ET.register_namespace("", SVG_NS)
     root = ET.Element(f"{{{SVG_NS}}}svg", {
@@ -59,7 +68,7 @@ def design_to_svg(design: LaserDesign, title: str, description: str) -> str:
             else:
                 attrs = {"fill": "none", "stroke": color, "stroke-width": _fmt(C.SVG_STROKE_WIDTH_MM)}
             attrs.update({"id": f"{layer}-{k}-{it.label}" if it.label else f"{layer}-{k}",
-                          "d": rings_to_d(it.rings)})
+                          "d": " ".join(d for d in (rings_to_d(it.rings), open_to_d(it.otvorene)) if d)})
             ET.SubElement(g, f"{{{SVG_NS}}}path", attrs)
     ET.indent(root, space="  ")
     return '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n' + ET.tostring(root, encoding="unicode") + "\n"

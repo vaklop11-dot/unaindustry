@@ -1,10 +1,12 @@
 """API (/api/build ...), postavke slojeva, G-code, raspored iz editora, raster i 3D iz slike, stranice."""
 
 import re
+import xml.etree.ElementTree as ET
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from svgpathtools import parse_path
 
 cv2 = pytest.importorskip("cv2")
 
@@ -52,10 +54,130 @@ def test_api_errors_same_as_cli(client):
     assert r.json()["error"] == "InvalidParam"
 
 
+def test_studio_keychain_payload_builds_job(client):
+    response = client.post("/api/build", json={
+        "type": "laser",
+        "template": "privesak",
+        "params": {
+            "oblik": "krug",
+            "sirina": 40,
+            "visina": 40,
+            "materijal": "sperploca_3mm",
+            "tekst": "TEST",
+            "visina_teksta": 6,
+            "rupa_promjer": 5,
+            "rupa_odmak": 2.5,
+            "razmak_slova": 1,
+            "tekst_pomak_y": 0,
+        },
+    })
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["ok"] and result["job_id"] and result["template"] == "privesak"
+
+
 def test_api_requires_json_content_type(client):
     r = client.post("/api/build", data={"type": "laser"})          # obicna forma (moze je poslati bilo koji sajt)
     assert r.status_code == 415
     assert client.get("/api/templates").json()["privesak"]["type"] == "laser"
+
+
+def test_studio_route_and_preset_gate(client):
+    response = client.get("/studio")
+    assert response.status_code == 200
+    assert "Pošalji na laser" in response.text
+    assert 'id="fabAgentSendButton"' in response.text
+    assert 'id="fabAgentSendButton" onclick="sendFabAgentJobToLaser()" disabled' in response.text
+    presets = client.get("/api/presets").json()
+    assert presets and all(preset["verified"] is False for preset in presets)
+
+
+def test_kerf_api_offsets_closed_svg_path(client):
+    response = client.post("/api/kerf", json={
+        "paths": ["M0,0 L10,0 L10,10 L0,10 Z"],
+        "kerf_mm": 0.2,
+        "direction": "in",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["ok"]
+    path = parse_path(response.json()["paths"][0])
+    xmin, xmax, ymin, ymax = path.bbox()
+    assert xmax - xmin == pytest.approx(9.8)
+    assert ymax - ymin == pytest.approx(9.8)
+
+
+def test_slots_api_defaults_width_to_material_plus_point_one(client):
+    response = client.post("/api/slots", json={
+        "rect_w": 100,
+        "rect_h": 50,
+        "material_mm": 3,
+        "n_tabs": 4,
+    })
+    assert response.status_code == 200, response.text
+    paths = [parse_path(value) for value in response.json()["paths"]]
+    assert len(paths) == 4
+    for path in paths:
+        xmin, xmax, ymin, ymax = path.bbox()
+        assert sorted((xmax - xmin, ymax - ymin)) == pytest.approx((3, 3.1))
+
+
+def test_slots_api_adds_notches_to_svg_rectangles_and_preserves_other_elements(client):
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" '
+        'viewBox="0 0 100 50">'
+        '<rect id="panel" x="0" y="0" width="100" height="50" fill="none" stroke="#f00"/>'
+        '<circle id="detail" cx="20" cy="20" r="2"/>'
+        '</svg>'
+    )
+    response = client.post("/api/slots", json={
+        "svg": svg,
+        "material_thickness_mm": 3,
+        "n_tabs_per_side": 2,
+    })
+
+    assert response.status_code == 200, response.text
+    root = ET.fromstring(response.json()["svg"])
+    elements = list(root)
+    paths = [element for element in elements if element.tag.endswith("path")]
+    circles = [element for element in elements if element.tag.endswith("circle")]
+    assert len(paths) == 1
+    assert paths[0].get("id") == "panel"
+    assert paths[0].get("stroke") == "#f00"
+    assert len(circles) == 1 and circles[0].get("id") == "detail"
+
+    path = parse_path(paths[0].get("d"))
+    assert len(path) == 36
+
+
+def test_slots_api_rejects_transformed_rectangles(client):
+    for group_attrs in ('transform="translate(2 3)"', 'style="transform: translate(2px, 3px)"'):
+        response = client.post("/api/slots", json={
+            "svg": (
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                f'<g {group_attrs}><rect width="100" height="50"/></g>'
+                '</svg>'
+            ),
+            "material_thickness_mm": 3,
+        })
+
+        assert response.status_code == 422
+        assert "Transformed rectangles" in response.json()["message"]
+
+
+def test_geometry_api_rejects_invalid_inputs(client):
+    kerf = client.post("/api/kerf", json={
+        "paths": ["M0,0 L10,0 L10,10 L0,10 Z"],
+        "kerf_mm": 0.2,
+        "direction": "sideways",
+    })
+    slots = client.post("/api/slots", json={
+        "rect_w": 100,
+        "rect_h": 50,
+        "material_mm": 3,
+        "n_tabs": 3,
+    })
+    assert kerf.status_code == 422 and kerf.json()["error"] == "InvalidParam"
+    assert slots.status_code == 422 and slots.json()["error"] == "InvalidParam"
 
 
 # ------------------------------------------------------------------ slojevi i G-code
@@ -87,7 +209,7 @@ def test_gcode_requires_approval_and_position(client):
     out = client.post(f"/api/jobs/{job}/gcode", json={"x": 10, "y": 10}).json()
     assert out["ok"] and out["file"].endswith(".gcode")
     text = client.get(out["url"]).text
-    assert "G21" in text and text.strip().splitlines()[-3].startswith("M5")
+    assert "G21" in text and text.strip().splitlines()[-4].startswith("M5")
     prod = next((client.data_dir / "production").iterdir())
     assert (prod / out["file"]).is_file()                  # odobren job: G-code i u produkciji
 

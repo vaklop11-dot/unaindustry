@@ -8,3 +8,5 @@ __pycache__/
 /production/
 /kamera/
 /pending/
+*.log
+razgovor_tekuci.json

@@ -22,6 +22,7 @@ TEMPLATE_LABELS: dict[str, tuple[str, str]] = {
     "poklopac": ("Okrugli poklopac", "⭕"),
     "drzac_cijevi": ("Držač cijevi", "\U0001F529"),
     "burence": ("Burence za vino", "\U0001F377"),
+    "lampion": ("Sklopivi lampion", "\U0001F56F"),
     "svg_upload": ("Uploadovan SVG", "\U0001F4E4"),
     "slika_raster": ("Raster gravura slike", "\U0001F5BC"),
     "litofanija": ("3D litofanija / reljef", "\U0001F9CA"),
@@ -91,6 +92,7 @@ PARAM_LABELS: dict[str, str] = {
     "broj_dasaka": "Broj dasaka",
     "debljina_mm": "Debljina materijala",
     "promjer_boce_mm": "Promjer boce",
+    "razmak_panela_mm": "Razmak između prstenova",
     "ima_fioku": "Baza sa fiokom",
 }
 

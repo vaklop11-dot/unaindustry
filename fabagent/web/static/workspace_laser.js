@@ -136,6 +136,7 @@
   async function gcode(frame) {
     const only = $("ws-sel-only").checked, doc = WS.buildDoc(only);
     if (!doc.shapes.length && !doc.images.length) throw new Error(only ? "ništa nije selektovano" : "platno je prazno");
+    WS.say("Pripremam G-code… (velika slika sa malim intervalom može trajati i desetak sekundi)");
     return WS.api("/api/ws/gcode", Object.assign(doc, {frame}));
   }
   const fmtTime = (s) => { const m = Math.floor(s / 60); return (m >= 60 ? Math.floor(m / 60) + " h " : "") + (m % 60) + " min " + Math.round(s % 60) + " s"; };
@@ -173,6 +174,13 @@
   });
   $("ws-start").addEventListener("click", async () => {
     try {
+      if (WS.S.job) {                       // crtez vezan za posao: Start tek nakon odobravanja (Frame je uvijek dozvoljen)
+        await WS.refreshJob();
+        if (WS.S.job && WS.S.job.status !== "approved") {
+          WS.say(`Posao "${WS.S.job.slug}" nije odobren - klikni "Odobri posao" iznad platna, pa Start. Frame možeš i bez odobrenja.`, "err");
+          return;
+        }
+      }
       const only = $("ws-sel-only").checked, doc = WS.buildDoc(only), out = await gcode(false);
       if (!(await startDialog(out, doc))) return;
       WS.say("Posao je poslan na laser.");

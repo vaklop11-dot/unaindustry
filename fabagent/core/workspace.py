@@ -166,8 +166,15 @@ def parse_images(raw) -> list[dict]:
             algorithm = im.get("algorithm")
             if algorithm not in C.DITHER_ALGORITHMS:
                 raise InvalidParam(f"{name}.algorithm: '{algorithm}' nije dozvoljeno, izbor: {list(C.DITHER_ALGORITHMS)}")
+        pmin = 0.0                                  # sivi tonovi: snaga za najsvjetliji ton koji se jos gravira (% snage sloja)
+        if mode == "grayscale" and im.get("power_min_pct") not in (None, ""):
+            pmin = _num(im.get("power_min_pct"), f"{name}.power_min_pct")
+            lo, hi = C.RASTER_MIN_POWER_PCT_RANGE
+            if not (lo <= pmin <= hi):
+                raise OutOfRange("slika", [RangeViolation(f"{name}.power_min_pct", pmin, lo, hi, "%")])
         out.append({"layer": layer, "corners": corners, "mode": mode, "threshold": threshold, "algorithm": algorithm,
-                    "negative": im.get("negative") is True, "bytes": decode_data_url(im.get("data"), name)})
+                    "power_min_pct": pmin, "negative": im.get("negative") is True,
+                    "bytes": decode_data_url(im.get("data"), name)})
     return out
 
 
@@ -216,9 +223,15 @@ def image_power_map(im: dict, interval: float) -> tuple[np.ndarray, float, float
     if im["mode"] == "threshold":
         p = (g < im["threshold"]).astype(np.float64)
     elif im["mode"] == "dither":
-        p = R.error_diffusion(g, im["algorithm"]).astype(np.float64)
+        if im["algorithm"] == "ordered":
+            p = R.ordered_dither(g).astype(np.float64)
+        else:
+            p = R.error_diffusion(g, im["algorithm"]).astype(np.float64)
     else:
-        p = 1.0 - g.astype(np.float64) / 255.0
+        tama = 1.0 - g.astype(np.float64) / 255.0
+        lo = im.get("power_min_pct", 0.0) / 100.0   # kao raster.power_map: min + (1 - min) * tama
+        p = lo + (1.0 - lo) * tama
+        p[tama <= 0] = 0.0                           # cisto bijelo se ne pali
     p[~covered] = 0.0                              # izvan slike se nikad ne pali
     return p, float(origin[0]), float(origin[1])
 
@@ -226,7 +239,7 @@ def image_power_map(im: dict, interval: float) -> tuple[np.ndarray, float, float
 def _raster_rows(w: G._Writer, pmap: np.ndarray, x0: float, y0: float, interval: float, st: G.LayerSetting) -> None:
     ny, nx = pmap.shape
     S = np.round(pmap * st.s_value).astype(int)
-    over, feed = C.ENGRAVE_OVERSCAN_MM, st.feed
+    over, feed = C.image_overscan_mm(st.speed_mm_s), st.feed      # isti prelet kao core/raster.py
     edges = x0 + np.arange(nx + 1) * interval
     for _ in range(st.passes):
         forward = True
@@ -303,16 +316,17 @@ def _collect(doc: dict):
 def _extent(active: list[WsLayer], shapes, images) -> tuple[tuple[float, float, float, float], tuple[float, float, float, float]]:
     """(granice oblika, granice kretanja glave ukljucujuci prelet kod popune i slika)."""
     fill = {ly.index for ly in active if ly.mode == "Fill"}
-    over = C.ENGRAVE_OVERSCAN_MM
+    speed = {ly.index: ly.speed_mm_s for ly in active}      # prelet zavisi od brzine sloja
     boxes, moves = [], []
     for layer, closed, pts in shapes:
         x0, y0, x1, y1 = *pts.min(axis=0), *pts.max(axis=0)
         boxes.append((x0, y0, x1, y1))
-        pad = over if (layer in fill and closed) else 0.0
+        pad = C.engrave_overscan_mm(speed[layer]) if (layer in fill and closed) else 0.0
         moves.append((x0 - pad, y0, x1 + pad, y1))
     for im in images:
         x0, y0, x1, y1 = *im["corners"].min(axis=0), *im["corners"].max(axis=0)
         boxes.append((x0, y0, x1, y1))
+        over = C.image_overscan_mm(speed[im["layer"]])
         moves.append((x0 - over, y0, x1 + over, y1))
 
     def merge(bs):
@@ -329,7 +343,7 @@ def _check_bounds(move: tuple[float, float, float, float]) -> None:
         raise OutOfRange("pozicija", [RangeViolation(
             "pozicija", 0, None, None, "mm",
             f"crtez (X {x0:.1f}..{x1:.1f}, Y {H - y1:.1f}..{H - y0:.1f} mm, ukljucujuci prelet "
-            f"{C.ENGRAVE_OVERSCAN_MM:g} mm kod popune i slika) izlazi izvan radne povrsine {W:g} x {H:g} mm")])
+            f"kod popune i slika, zavisi od brzine) izlazi izvan radne povrsine {W:g} x {H:g} mm")])
 
 
 def generate(doc: dict) -> G.GcodeResult:

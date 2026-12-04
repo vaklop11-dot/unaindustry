@@ -112,9 +112,12 @@ class Stanje:
     fajl: str = ""                                  # ime prilozenog fajla
     dnevnik: list = field(default_factory=list)     # [{"ko": ..., "tekst": ...}]
 
-    def kaze(self, ko: str, tekst: str) -> None:
+    def kaze(self, ko: str, tekst: str, link: str = "", link_tekst: str = "") -> None:
         if tekst:
-            self.dnevnik.append({"ko": ko, "tekst": tekst})
+            red = {"ko": ko, "tekst": tekst}
+            if link:
+                red.update({"link": link, "link_tekst": link_tekst or "Otvori"})
+            self.dnevnik.append(red)
 
     def kao_dict(self) -> dict:
         return {"tekst_naloga": self.tekst_naloga, "odgovori": self.odgovori,
@@ -133,6 +136,14 @@ def iz_dicta(data: dict | None) -> Stanje:
         fajl=str(d.get("fajl") or ""),
         dnevnik=list(d.get("dnevnik") or []),
     )
+
+
+IZVORNA_VELICINA = "izvorna_velicina"      # vektor ostaje u mjerama iz fajla
+
+
+def _trazi_original(unos: str) -> bool:
+    t = _bez_kvaka(unos).strip().lower()
+    return any(r in t for r in ("original", "izvorn", "stvarn", "kako jest", "kao u fajlu", "bez promjene", "ne mijenjaj"))
 
 
 def je_vektor(stanje: Stanje) -> bool:
@@ -688,8 +699,14 @@ def tekst_pitanja(pitanje: dict | None) -> str:
 
 def pitanja_naloga(stanje: Stanje) -> list[dict]:
     """Pitanja o nalogu, bez onih koja za prilozeni fajl nemaju smisla."""
-    preskoci = nepotrebna_pitanja(stanje)
-    return [p for p in A.pitanja(nalog(stanje)) if p["polje"] not in preskoci]
+    preskoci = set(nepotrebna_pitanja(stanje))
+    if stanje.odgovori.get(IZVORNA_VELICINA):
+        preskoci |= {"sirina_mm", "visina_mm"}
+    pitanja = [p for p in A.pitanja(nalog(stanje)) if p["polje"] not in preskoci]
+    if je_vektor(stanje):
+        pitanja = [dict(p, pitanje=p["pitanje"] + " Ili napisi 'original' - ostaje velicina iz fajla.")
+                   if p["polje"] == "sirina_mm" else p for p in pitanja]
+    return pitanja
 
 
 def _pitanje_fajla(stanje: Stanje) -> dict | None:
@@ -741,6 +758,11 @@ def _primi_odgovor(stanje: Stanje, pitanje: dict, unos: str) -> str:
         dozvoljeno = ", ".join(_kratka_oznaka(i) for i in pitanje["izbor"])
         return f"'{unos}' ne prepoznajem. Dozvoljeno je: {dozvoljeno}."
 
+    if polje == "sirina_mm" and je_vektor(stanje) and _trazi_original(unos):
+        stanje.odgovori[IZVORNA_VELICINA] = True
+        stanje.odgovori.pop("sirina_mm", None)
+        return ("Upisano: velicina iz fajla (original). Ako ne staje na radnu povrsinu, "
+                "obrada ga dijeli na ploce; mjere vidis u pregledu.")
     broj = _broj(unos)                                 # broj sa jedinicom
     if broj is None:
         return "Treba mi broj."
@@ -832,6 +854,18 @@ def korak(stanje: Stanje, unos: str) -> Stanje:
             s.kaze("asistent", f"Da nastavimo: {tekst_pitanja(p)}")
         return s
 
+    if not s.fajl and not s.tekst_naloga and not s.cekam:
+        sab = A.sablon_u_nalogu(tekst)
+        if sab:   # "napravi lampion 200 mm": to nije fajl nego sablon, vodi na njegovu formu
+            spisak = ", ".join(f"{k} = {v}" for k, v in sab["procitano"].items())
+            s.kaze("asistent",
+                   f"Prepoznao sam sablon: {sab['naziv']}."
+                   + (f" Procitao sam: {spisak}." if spisak else "")
+                   + " Ostalo (mjere, razmak) je u formi sablona; provjeri i pritisni Pregled. "
+                     "Start na masini i dalje pritiskas ti.",
+                   link=sab["link"], link_tekst=f"Otvori sablon: {sab['naziv']}")
+            return s
+
     p = sljedece_pitanje(s)
     if p is None:                     # nista se ne ceka: tekst je dopuna naloga
         s.tekst_naloga = f"{s.tekst_naloga} {tekst}".strip()
@@ -909,7 +943,7 @@ def provjera_prije_starta(stanje: Stanje, kamera: dict | None = None) -> tuple[l
         blokade.append("Vrsta posla nije odredjena.")
     if n.materijal is None:
         blokade.append("Materijal nije izabran.")
-    if n.sirina_mm is None:
+    if n.sirina_mm is None and not stanje.odgovori.get(IZVORNA_VELICINA):
         blokade.append("Sirina na materijalu nije zadana.")
 
     radna_s, radna_v = C.LASER_WORK_AREA_MM

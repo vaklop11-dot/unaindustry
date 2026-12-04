@@ -7,7 +7,7 @@ name = "fabagent"
 version = "0.1.0"
 description = "Deterministicki generator proizvodnih fajlova (laser SVG, FDM STL/3MF)"
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.24", "trimesh>=4.0", "svgpathtools>=1.6"]
+dependencies = ["numpy>=1.24", "trimesh>=4.0", "svgpathtools>=1.6", "pyclipper>=1.3.0"]
 
 [project.optional-dependencies]
 # pymupdf je ovdje SAMO da testovi mogu napraviti PDF za provjeru. Proizvod ga

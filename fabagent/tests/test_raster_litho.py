@@ -27,10 +27,12 @@ def png(img):
 @pytest.mark.parametrize("algo", C.DITHER_ALGORITHMS)
 def test_dither_preserves_mean_tone(algo):
     g = np.full((60, 60), 64, np.uint8)               # 25 % sivo -> ~75 % tackica
-    p = R.error_diffusion(g, algo)
-    assert p.mean() == pytest.approx(0.75, abs=0.03)
+    p = R.ordered_dither(g) if algo == "ordered" else R.error_diffusion(g, algo)
+    # Atkinson siri samo 6/8 greske pa namjerno daje svjetliji ton (vidi KERNELS)
+    ocekivano = 0.82 if algo == "atkinson" else 0.75
+    assert p.mean() == pytest.approx(ocekivano, abs=0.03)
     assert set(np.unique(p)) <= {False, True}
-    assert np.array_equal(p, R.error_diffusion(g, algo))   # deterministicki
+    assert np.array_equal(p, R.ordered_dither(g) if algo == "ordered" else R.error_diffusion(g, algo))   # deterministicki
 
 
 def test_dither_on_gradient_monotonic():
@@ -58,7 +60,7 @@ def test_threshold_raster():
 @pytest.mark.parametrize("o,exc", [
     (R.RasterOptions("dither", 50, 0.5), MissingParam),
     (R.RasterOptions("threshold", 50, 0.5), MissingParam),
-    (R.RasterOptions("dither", 50, 0.5, algorithm="atkinson"), InvalidParam),
+    (R.RasterOptions("dither", 50, 0.5, algorithm="nepoznat"), InvalidParam),
     (R.RasterOptions("sepia", 50, 0.5), InvalidParam),
     (R.RasterOptions("grayscale", 50, 2.0), OutOfRange),
     (R.RasterOptions("grayscale", 500, 0.5), OutOfRange),
@@ -76,7 +78,7 @@ def test_raster_too_many_pixels():
 def test_raster_gcode_rows_and_power():
     p = R.power_map(gradient(), R.RasterOptions("grayscale", 50.0, 0.5))
     text, stats = R.raster_gcode(p, 0.5, 100.0, 60.0, 1, (10, 10), "test")
-    assert text.splitlines()[-3].startswith("M5")
+    assert text.splitlines()[-4].startswith("M5")
     s_vals = [int(m) for m in re.findall(r" S(\d+)", text)]
     assert max(s_vals) <= 600 and max(s_vals) >= 590      # 60 % od S max 1000
     g0 = [l for l in text.splitlines() if l.startswith("G0 X") and "Y" in l and l != "G0 X0 Y0"]

@@ -65,6 +65,8 @@ def render(design: LaserDesign) -> np.ndarray:
             rgb = C.PREVIEW_CUT_RGB if it.layer == "CUT" else C.PREVIEW_SCORE_RGB
             for r in it.rings:
                 _stroke(img, r, scale, rgb)
+            for r in it.otvorene:
+                _stroke(img, r, scale, rgb, closed=False)
     return img
 
 

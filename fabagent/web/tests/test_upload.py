@@ -46,6 +46,32 @@ def test_index_has_upload_button(client):
     assert client.get("/upload").status_code == 200
 
 
+def test_api_upload_svg_text_returns_job_id(client):
+    response = client.post("/api/upload-svg", json={
+        "svg": GOOD.decode("utf-8"),
+        "filename": "custom-layers.svg",
+        "materijal": "sperploca_3mm",
+    })
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["ok"] and result["job_id"] and result["template"] == "svg_upload"
+
+
+def test_api_upload_svg_rejects_bad_filename_and_empty_content(client):
+    bad_filename = client.post("/api/upload-svg", json={
+        "svg": "<svg/>",
+        "filename": "..\\outside.svg",
+        "materijal": "sperploca_3mm",
+    })
+    empty_svg = client.post("/api/upload-svg", json={
+        "svg": " ",
+        "filename": "design.svg",
+        "materijal": "sperploca_3mm",
+    })
+    assert bad_filename.status_code == 422 and bad_filename.json()["error"] in ("InvalidParam", "ValidationFailed")
+    assert empty_svg.status_code == 422 and empty_svg.json()["error"] == "InvalidParam"
+
+
 def test_upload_fix_side_by_side_and_approve(client):
     r = _upload(client, GOOD)
     assert r.status_code == 200

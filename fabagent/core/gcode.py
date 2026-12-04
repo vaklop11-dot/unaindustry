@@ -329,7 +329,7 @@ def design_from_svg(svg_text: str):
     import xml.etree.ElementTree as ET
 
     from fabagent.laser.design import LaserDesign
-    from fabagent.laser.svg_validator import SVG_NS, parse_path_d, validate_svg_text
+    from fabagent.laser.svg_validator import SVG_NS, parse_path_d_open, validate_svg_text
     rep = validate_svg_text(svg_text)
     if not rep["ok"]:
         raise InvalidGeometry(rep["errors"], "gcode")
@@ -338,5 +338,6 @@ def design_from_svg(svg_text: str):
     d = LaserDesign(w, h)
     for g in root.findall(f"{{{SVG_NS}}}g"):
         for p in g.findall(f"{{{SVG_NS}}}path"):
-            d.add(g.get("id"), parse_path_d(p.get("d")), p.get("id") or "")
+            zat, otv = parse_path_d_open(p.get("d"))
+            d.add(g.get("id"), zat, p.get("id") or "", otvorene=otv)
     return d

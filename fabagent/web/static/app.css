@@ -184,3 +184,10 @@ body { background: #232323; }
                   border: 1px solid var(--bs-border-color); }
 .razgovor-on { background: rgba(255, 255, 255, .04); }
 .razgovor-ja { background: rgba(13, 110, 253, .12); border-color: rgba(13, 110, 253, .4); }
+
+/* Traka posla (Radni ekran vezan za posao iz razgovora) */
+.ws-jobbar { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; padding-top: .3rem; border-top: 1px solid #454545; }
+.ws-jobbar[hidden] { display: none; }
+.ws-jobbar a { color: #9ec5fe; }
+.ws-jobbar .ws-badge { margin-left: 0; }
+.ws-app .ws-jobbar .ws-primary { background: #2d6cdf; border-color: #4a86f0; color: #fff; }

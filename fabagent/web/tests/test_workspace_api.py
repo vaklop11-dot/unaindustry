@@ -140,3 +140,16 @@ def test_convert_and_trace_api(client):
     assert "<path" in r.json()["svg"] and 'width="30mm"' in r.json()["svg"]
     r = client.post("/api/ws/trace", json={"data": url, "threshold": "x", "width_mm": 30})
     assert r.status_code == 422
+
+
+def test_radni_job_ucitava_ploce_posla(client):
+    """Zivi nalaz: /radni?job=<id> je ucitavao PRAZNU povrsinu, jer je import `store` bacao gresku
+    koju je except ucutkao - posao iz razgovora nikad nije stigao na radnu povrsinu."""
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="30mm" viewBox="0 0 40 30">'
+           '<path d="M5 5 L35 5 L35 25 L5 25 Z" fill="none" stroke="#ff0000" stroke-width="0.1"/></svg>')
+    r = client.post("/upload", files={"fajl": ("kv.svg", svg.encode())}, data={"materijal": "sperploca_3mm"})
+    assert r.status_code == 200
+    job = re.search(r"/machine\?job=([\w-]+)", r.text).group(1)
+    html = client.get(f"/radni?job={job}").text
+    assert f"/jobs/{job}/" in html and "ucitaj" in html
+    assert client.get("/radni?job=nepostojeci").status_code == 200          # nepostojeci posao: prazna povrsina, ne greska

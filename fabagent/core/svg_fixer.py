@@ -272,8 +272,27 @@ def _is_duplicate(a: np.ndarray, b: np.ndarray, a_closed: bool, b_closed: bool) 
         return False
     da = g2.densify(a, 0.5, closed=a_closed)
     db = g2.densify(b, 0.5, closed=b_closed)
-    return (g2.min_distance_points_to_polyline(da, b, b_closed) <= tol and
-            _max_dist(da, b, b_closed) <= tol and _max_dist(db, a, a_closed) <= tol)
+    return _sve_unutar(da, b, b_closed, tol) and _sve_unutar(db, a, a_closed, tol)
+
+
+def _sve_unutar(points: np.ndarray, poly: np.ndarray, closed: bool, tol: float, blok: int = 256) -> bool:
+    """Da li je SVAKA tacka na udaljenosti <= tol od polilinije. Tacke su uzastopne duz konture,
+    pa blok ima malu kutiju: racunaju se samo segmenti koji mogu biti blizi od tol."""
+    a = poly if closed else poly[:-1]
+    b = np.roll(poly, -1, axis=0) if closed else poly[1:]
+    if len(a) == 0:
+        return bool((np.linalg.norm(points - poly[0], axis=1) <= tol).all())
+    smin, smax = np.minimum(a, b), np.maximum(a, b)
+    for i in range(0, len(points), blok):
+        pts = points[i:i + blok]
+        lo, hi = pts.min(0) - tol, pts.max(0) + tol
+        ms = np.all((smax >= lo) & (smin <= hi), axis=1)
+        if not ms.any():
+            return False                    # nijedan segment nije dovoljno blizu
+        d = g2.point_segments_distance(pts, a[ms], b[ms]).min(axis=1)
+        if (d > tol).any():
+            return False
+    return True
 
 
 def _blizu_mm(a_poly: np.ndarray, b_poly: np.ndarray, tol: float, korak: float = 0.5,
@@ -303,12 +322,18 @@ def _blizu_mm(a_poly: np.ndarray, b_poly: np.ndarray, tol: float, korak: float =
     return pogodaka * korak
 
 
-def _max_dist(points: np.ndarray, poly: np.ndarray, closed: bool) -> float:
+def _max_dist(points: np.ndarray, poly: np.ndarray, closed: bool, stop: float | None = None) -> float:
     a = poly if closed else poly[:-1]
     b = np.roll(poly, -1, axis=0) if closed else poly[1:]
     if len(a) == 0:
         return float(np.linalg.norm(points - poly[0], axis=1).max())
-    return float(g2.point_segments_distance(points, a, b).min(axis=1).max())
+    najgore = 0.0
+    blok = max(1, 2_000_000 // len(a))     # blok tocaka: matrica tocke x segmenti ne smije narasti u GB
+    for i in range(0, len(points), blok):
+        najgore = max(najgore, float(g2.point_segments_distance(points[i:i + blok], a, b).min(axis=1).max()))
+        if stop is not None and najgore > stop:
+            break                           # vec je preko tolerancije - tacan maksimum nije potreban
+    return najgore
 
 
 def _join_open(paths: list[np.ndarray]) -> tuple[list[np.ndarray], list[np.ndarray], int]:
@@ -388,11 +413,18 @@ def fix_svg(data: bytes, filename: str = "upload.svg") -> FixResult:
         _reject(filename, f"XML nije parsabilan: {exc}")
     if _tag(root) != "svg":
         _reject(filename, "fajl nije SVG (korijenski element nije <svg>)")
-    if any(_tag(el) == "image" for el in root.iter()):
-        _reject(filename, "SVG sadrzi ugradjenu sliku (<image>), a ovuda idu samo linije. "
-                "Za graviranje slike posalji PNG ili JPG kroz Upload.")
-
     rep = FixReport()
+    # CorelDRAW/Illustrator izvozi uz vektore i <image> (preview ili vezani PNG). Ako ima vektora,
+    # slika se izbacuje uz napomenu; ako je SVG samo slika, odbija se kao i prije.
+    _slike = [(par, el) for par in root.iter() for el in list(par) if _tag(el) == "image"]
+    if _slike:
+        _OBLICI = {"path", "rect", "circle", "ellipse", "line", "polyline", "polygon"}
+        if not any(_tag(el) in _OBLICI for el in root.iter()):
+            _reject(filename, "SVG sadrzi ugradjenu sliku (<image>), a ovuda idu samo linije. "
+                    "Za graviranje slike posalji PNG ili JPG kroz Upload.")
+        for par, el in _slike:
+            par.remove(el)
+        rep.warnings.append(f"izbacena {len(_slike)} ugradjena/vezana slika (<image>) - ostale su samo linije")
     # --- jedinice i velicina dokumenta
     vb = [float(v) for v in _NUM_RE.findall(root.get("viewBox") or "")]
     if root.get("viewBox") is not None and len(vb) != 4:

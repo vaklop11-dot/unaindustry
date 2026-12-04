@@ -29,7 +29,7 @@ from fabagent.core import config as C
 POSLOVI = (
     ("fotografija", ("foto", "slik", "portret", "lice")),
     ("gravura", ("gravur", "graviraj", "urezi", "natpis", "tekst")),
-    ("rez", ("rezi", "rez ", "rezanje", "isjeci", "kontura")),
+    ("rez", ("rezi", "rez ", "rezanje", "rezat", "izrez", "isjeci", "kontura")),
 )
 
 # Rijeci koje ukljucuju uklanjanje pozadine.
@@ -96,6 +96,22 @@ def _dimenzije(tekst: str) -> list[float]:
     par = re.search(r"(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(mm)?", t, re.I)
     if par:
         return [float(par.group(1)), float(par.group(2))]
+    # Promjer/precnik/Ø daje okrugli oblik: sirina = visina.
+    okrugli = re.search(r"(?:prom[jr]er|pre[cč]nik|[øØ]|\bfi\b)\w*\s*(?:od\s*)?(\d+(?:\.\d+)?)\s*mm\b", t, re.I)
+    if okrugli:
+        d = float(okrugli.group(1))
+        return [d, d]
+    # Debljina materijala nije mjera crteza: "sperploce 3 mm", "debljine 3 mm", "3 mm sperploca".
+    broj = r"\d+(?:\.\d+)?\s*mm\b"
+    materijal = r"(?:debljin\w*|debel\w*|sperplo\w*|ploc\w*|mdf\w*|akril\w*|plexi\w*)"
+    def _debljina(m):
+        # "sperploci 80 mm" je mjera crteza; samo "debljine N" ili N <= 12 mm je debljina ploce
+        vrijednost = float(re.search(r"\d+(?:\.\d+)?", m.group("n")).group(0))
+        return " " if (m.group("kv") or vrijednost <= 12.0) else m.group(0)
+    t = re.sub(r"(?P<kv>debljin\w*\s*(?:od\s*)?)?(?:" + materijal + r"\s*(?:od\s*)?)?(?P<n>" + broj + r")",
+               lambda m: m.group(0) if not (m.group("kv") or re.search(materijal, m.group(0), re.I)) else _debljina(m),
+               t, flags=re.I)
+    t = re.sub(broj + r"\s*" + materijal, " ", t, flags=re.I)
     jedan = re.findall(r"(\d+(?:\.\d+)?)\s*mm\b", t, re.I)
     return [float(v) for v in jedan]
 
@@ -107,8 +123,10 @@ def procitaj(tekst: str) -> Nalog:
     if not t.strip():
         return nalog
 
+    rijeci_teksta = set(t.split())
     for ime, rijeci in POSLOVI:
-        if any(r in t for r in rijeci):
+        # "rez" kao cijela rijec (i na kraju poruke) - to je ime ponudjenog odgovora
+        if any(r in t for r in rijeci) or (ime == "rez" and "rez" in rijeci_teksta):
             nalog.zabiljezi("posao", ime, "rijec u nalogu")
             break
 
@@ -289,3 +307,46 @@ def u_parametre(nalog: Nalog) -> dict:
         "interval_mm": "" if nalog.interval_mm is None else str(nalog.interval_mm),
     }
     return {k: v for k, v in vrijednosti.items() if v != ""}
+
+
+# Sabloni koje asistent zna otvoriti iz recenice. Korijeni rijeci bez kvaka.
+SABLONI_RIJECI = {
+    "lampion": ("lampion", "lanterna", "fenjer"),
+    "burence": ("burence", "bure za vino"),
+    "privesak": ("privjesak", "privesak"),
+    "casa": ("casa", "termos"),
+    "plocica": ("plocic",),
+    "kutija": ("kutij",),
+    "poklopac": ("poklopac",),
+}
+
+
+def sablon_u_nalogu(tekst: str) -> dict | None:
+    """Ako nalog imenuje sablon: {"sablon", "naziv", "parametri", "procitano", "link"}.
+
+    Parametri se uzimaju samo ako pisu u tekstu (promjer, materijal); sve ostalo
+    popunjava forma sablona (zadane vrijednosti ili pitanje).
+    """
+    from urllib.parse import urlencode
+
+    t = _bez_kvaka(tekst or "")
+    for ime, rijeci in SABLONI_RIJECI.items():
+        if ime not in C.LASER_TEMPLATES or not any(r in t for r in rijeci):
+            continue
+        spec = C.LASER_TEMPLATES[ime]
+        imena = {p.name: p for p in spec.params}
+        n = procitaj(tekst)
+        par: dict = {}
+        izvor: dict = {}
+        mjere = _dimenzije(tekst)
+        if "promjer_mm" in imena and mjere and re.search(r"prom[jr]er|precnik|fi\b", t):
+            par["promjer_mm"] = f"{mjere[0]:g}"
+            izvor["promjer_mm"] = par["promjer_mm"]
+        if "materijal" in imena and n.materijal and n.materijal in imena["materijal"].choices:
+            par["materijal"] = n.materijal
+            izvor["materijal"] = n.materijal
+        from fabagent.web import labels as L
+        naziv = L.TEMPLATE_LABELS.get(ime, (ime, ""))[0]
+        link = f"/laser/{ime}?" + urlencode({**par, "preporuceno": "1"})
+        return {"sablon": ime, "naziv": naziv, "parametri": par, "procitano": izvor, "link": link}
+    return None

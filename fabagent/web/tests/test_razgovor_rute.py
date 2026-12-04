@@ -120,7 +120,7 @@ def test_upozorenje_o_kerfu_ostaje_a_o_granicama_nestaje(klijent):
     """Granice su izmjerene na masini, pa to upozorenje odlazi. Kerf nije - ostaje."""
     s = stanje_iz(klijent.get("/razgovor").text)
     t = posalji(klijent, s, NALOG).text
-    assert "Kerf nije izmjeren" in t
+    assert "Kerf za ovaj materijal nije mjeren" in t
     assert "nisu potvrdjene na masini" not in t
 
 
@@ -159,10 +159,12 @@ def test_cio_tok_pravi_posao(klijent):
     for unos in ("0.15", "da"):
         t = posalji(klijent, stanje_iz(t), unos, token=token, fajl_ime="motiv.png").text
     assert "Napravi posao" in t
-    r = klijent.post("/razgovor/napravi",
+    r = klijent.post("/razgovor/napravi", follow_redirects=False,
                      data={"stanje": stanje_iz(t), "token": token, "fajl_ime": "motiv.png"})
-    assert r.status_code == 200, r.text[:400]
-    assert "job" in r.text.lower()
+    # sto napravi asistent ide na radnu povrsinu
+    assert r.status_code == 303, r.text[:400]
+    assert r.headers["location"].startswith("/radni?job=")
+    assert klijent.get(r.headers["location"]).status_code == 200
 
 
 def test_kamera_panel_je_na_stranici(klijent):

@@ -1,0 +1,2042 @@
+<!DOCTYPE html>
+<html lang="bs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D Kit Editor Pro - Laser Cutting & Engraving</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family: 'Segoe UI', sans-serif; background:#1a1a2e; color:#eee; display:flex; height:100vh; overflow:hidden; }
+
+#sidebar { width:340px; background:#16213e; padding:15px; overflow-y:auto; border-right:2px solid #0f3460; }
+#sidebar h2 { color:#e94560; margin-bottom:10px; font-size:16px; }
+#sidebar h3 { color:#53d8fb; margin:12px 0 6px; font-size:13px; }
+.panel { background:#0f3460; border-radius:8px; padding:10px; margin-bottom:10px; }
+.panel label { display:block; font-size:12px; margin:4px 0 2px; color:#aaa; }
+.panel input, .panel select, .panel textarea { width:100%; padding:6px; border-radius:4px; border:1px solid #533; background:#1a1a2e; color:#fff; font-size:13px; }
+.panel input[type="range"] { padding:0; }
+.btn { display:block; width:100%; padding:10px; border:none; border-radius:6px; cursor:pointer; font-size:14px; font-weight:bold; margin:6px 0; transition:0.2s; }
+.btn-primary { background:#e94560; color:#fff; }
+.btn-primary:hover { background:#ff6b81; }
+.btn-secondary { background:#53d8fb; color:#1a1a2e; }
+.btn-secondary:hover { background:#7ae4ff; }
+.btn-success { background:#2ecc71; color:#fff; }
+.btn-success:hover { background:#45e68a; }
+.btn-danger { background:#e74c3c; color:#fff; }
+.btn-danger:hover { background:#ff6b6b; }
+.btn-warning { background:#f39c12; color:#fff; }
+.btn-warning:hover { background:#f1c40f; }
+.layer-item { background:#1a1a2e; padding:8px; border-radius:6px; margin:4px 0; display:flex; justify-content:space-between; align-items:center; font-size:13px; cursor:move; }
+.layer-item.active { border:2px solid #e94560; }
+.layer-item span { flex:1; }
+.layer-item .del { color:#e74c3c; cursor:pointer; font-weight:bold; }
+.sheet-info { background:#2ecc71; color:#fff; padding:8px; border-radius:6px; margin:6px 0; font-size:12px; }
+.optimization-stats { background:#53d8fb; color:#1a1a2e; padding:8px; border-radius:6px; margin:6px 0; font-size:12px; font-weight:bold; }
+
+#main { flex:1; display:flex; flex-direction:column; }
+#toolbar { background:#16213e; padding:10px 15px; display:flex; gap:10px; align-items:center; border-bottom:2px solid #0f3460; flex-wrap:wrap; }
+#toolbar .group { display:flex; gap:6px; align-items:center; }
+#toolbar label { font-size:12px; color:#aaa; }
+#toolbar input, #toolbar select { padding:5px; border-radius:4px; border:1px solid #533; background:#1a1a2e; color:#fff; font-size:12px; }
+#canvas-area { flex:1; display:flex; }
+#preview3d { flex:1; background:#0d1b2a; position:relative; }
+#preview3d canvas { width:100%; height:100%; }
+#svg-preview { width:500px; background:#fff; overflow:auto; border-left:2px solid #0f3460; }
+#svg-preview svg { width:100%; }
+
+.tabs { display:flex; gap:0; margin-bottom:10px; flex-wrap:wrap; }
+.tab { padding:8px 12px; background:#0f3460; cursor:pointer; font-size:11px; border-radius:6px 6px 0 0; }
+.tab.active { background:#e94560; }
+
+.modal { display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.7); z-index:100; justify-content:center; align-items:center; }
+.modal.show { display:flex; }
+.modal-content { background:#16213e; padding:20px; border-radius:12px; max-width:800px; width:90%; max-height:80vh; overflow:auto; }
+.modal-content h2 { color:#e94560; margin-bottom:15px; }
+.modal-content textarea { width:100%; height:200px; background:#1a1a2e; color:#53d8fb; border:1px solid #0f3460; border-radius:6px; padding:10px; font-family:monospace; font-size:12px; }
+.modal-content .sheet-tabs { display:flex; gap:5px; margin-bottom:10px; flex-wrap:wrap; }
+.modal-content .sheet-tab { padding:6px 12px; background:#0f3460; cursor:pointer; border-radius:4px; font-size:12px; }
+.modal-content .sheet-tab.active { background:#e94560; }
+
+.image-preview { max-width:100%; max-height:200px; border:1px solid #533; border-radius:6px; margin:10px 0; }
+.engrave-preview { background:#fff; padding:10px; border-radius:6px; margin:10px 0; }
+
+::-webkit-scrollbar { width:6px; }
+::-webkit-scrollbar-track { background:#1a1a2e; }
+::-webkit-scrollbar-thumb { background:#e94560; border-radius:3px; }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <h2>🔧 3D Kit Editor Pro</h2>
+  
+  <div class="tabs">
+    <div class="tab active" onclick="switchTab('project')">Projekt</div>
+    <div class="tab" onclick="switchTab('layers')">Slojevi</div>
+    <div class="tab" onclick="switchTab('photo')">📷 Foto</div>
+    <div class="tab" onclick="switchTab('engrave')">🎨 Gravura</div>
+    <div class="tab" onclick="switchTab('templates')">Template</div>
+    <div class="tab" onclick="switchTab('import')">Import</div>
+  </div>
+
+  <div id="tab-project">
+    <div class="panel">
+      <h3>📐 Parametri projekta</h3>
+      <label>Ime projekta</label>
+      <input type="text" id="projName" value="MojKit" onchange="updateProject()">
+      <label>Debljina materijala (mm)</label>
+      <input type="number" id="matThickness" value="3" min="1" max="10" step="0.5" onchange="updateProject()">
+      <label>Slot širina (mm)</label>
+      <input type="number" id="slotWidth" value="3.2" min="2" max="5" step="0.1" onchange="updateProject()">
+      <label>Radna površina (mm)</label>
+      <div style="display:flex; gap:5px;">
+        <input type="number" id="bedW" value="400" min="100" max="1000" onchange="updateProject()">
+        <input type="number" id="bedH" value="400" min="100" max="1000" onchange="updateProject()">
+      </div>
+      <label>Razmak između slojeva (mm)</label>
+      <input type="number" id="layerGap" value="2" min="0" max="10" step="0.5" onchange="updateProject()">
+    </div>
+
+    <div class="panel">
+      <h3>⚡ Optimizacija</h3>
+      <label>Algoritam</label>
+      <select id="packingAlgo" onchange="updateProject()">
+        <option value="shelf">Shelf (brzo)</option>
+        <option value="guillotine">Guillotine (optimalno)</option>
+        <option value="maxrects">MaxRects (najbolje)</option>
+      </select>
+      <label>Rotacija za optimizaciju</label>
+      <select id="allowRotation" onchange="updateProject()">
+        <option value="0">Bez rotacije</option>
+        <option value="90">90°</option>
+        <option value="any">Bilo koja</option>
+      </select>
+      <div id="optimizationStats"></div>
+      <button class="btn btn-warning" onclick="optimizeLayout()">🔄 Optimizuj raspored</button>
+    </div>
+
+    <div class="panel">
+      <h3>🎨 Boje rezanja</h3>
+      <label>Linije rezanja (cut)</label>
+      <input type="color" id="cutColor" value="#ff0000" onchange="updateProject()">
+      <label>Linije graviranja (engrave)</label>
+      <input type="color" id="engraveColor" value="#0000ff" onchange="updateProject()">
+    </div>
+
+    <div class="panel">
+      <h3>📦 Export</h3>
+      <button class="btn btn-success" onclick="exportSVG()">📥 Export trenutni sloj</button>
+      <button class="btn btn-primary" id="sendToFabAgent" onclick="sendToFabAgent()">Pošalji u FabAgent</button>
+      <button class="btn btn-secondary" onclick="exportAllSheets()">📥 Export SVI slojevi (ploče)</button>
+      <button class="btn btn-warning" onclick="exportDXF()">📐 Export DXF</button>
+      <button class="btn btn-primary" onclick="showCode()">👁️ Prikaži SVG kod</button>
+      <hr>
+      <label for="fabAgentSubmissionMode">Način slanja u FabAgent</label>
+      <select id="fabAgentSubmissionMode">
+        <option value="template">FabAgent šablon: privjesak</option>
+        <option value="custom">Custom slojevi: pošalji SVG</option>
+      </select>
+      <label for="fabAgentX">Pozicija X (mm)</label>
+      <input id="fabAgentX" type="number" step="0.1" value="0">
+      <label for="fabAgentY">Pozicija Y (mm)</label>
+      <input id="fabAgentY" type="number" step="0.1" value="0">
+      <button class="btn btn-secondary" id="fabAgentGcodeButton" onclick="generateFabAgentGcode()" disabled>
+        Učitaj G-code iz FabAgenta
+      </button>
+      <textarea id="fabAgentGcode" rows="8" readonly aria-label="G-code iz FabAgenta"></textarea>
+      <button class="btn btn-danger" id="fabAgentSendButton" onclick="sendFabAgentJobToLaser()" disabled>
+        Pošalji na laser
+      </button>
+      <p id="fabAgentPresetGate" role="status" aria-live="polite">
+        Provjeravam verifikaciju preseta…
+      </p>
+    </div>
+  </div>
+
+  <div id="tab-layers" style="display:none">
+    <div class="panel">
+      <h3>➕ Novi sloj</h3>
+      <label>Oblik</label>
+      <select id="layerShape">
+        <option value="rect">Pravougaonik</option>
+        <option value="circle">Krug</option>
+        <option value="hexagon">Šestougao</option>
+        <option value="arch">Luk (arch)</option>
+        <option value="triangle">Trougao</option>
+      </select>
+      <label>Širina (mm)</label>
+      <input type="number" id="layerW" value="80" min="10" max="500">
+      <label>Visina (mm)</label>
+      <input type="number" id="layerH" value="120" min="10" max="500">
+      <label>Radijus (za krug/šestougao)</label>
+      <input type="number" id="layerR" value="50" min="5" max="250">
+      <label>Broj tabova (spojnica)</label>
+      <input type="number" id="layerTabs" value="4" min="0" max="12">
+      <label>Tab veličina (mm)</label>
+      <input type="number" id="tabSize" value="8" min="3" max="20">
+      <button class="btn btn-primary" onclick="addLayer()">➕ Dodaj sloj</button>
+    </div>
+
+    <div class="panel">
+      <h3>📋 Slojevi (drag za redoslijed)</h3>
+      <div id="layersList"></div>
+    </div>
+
+    <div class="panel" id="editPanel" style="display:none">
+      <h3>✏️ Uredi sloj</h3>
+      <label>Ime</label>
+      <input type="text" id="editName">
+      <label>X pozicija (mm)</label>
+      <input type="number" id="editX" value="0">
+      <label>Y pozicija (mm)</label>
+      <input type="number" id="editY" value="0">
+      <label>Z dubina (mm)</label>
+      <input type="number" id="editZ" value="0" step="1">
+      <label>Rotacija (°)</label>
+      <input type="number" id="editRot" value="0" step="15">
+      <label>Decoracija (engrave)</label>
+      <select id="editDecor">
+        <option value="none">Ništa</option>
+        <option value="stars">Zvijezde</option>
+        <option value="trees">Jelke</option>
+        <option value="windows">Prozori</option>
+        <option value="arch">Luk prozor</option>
+        <option value="cross">Krst</option>
+        <option value="snowflake">Pahuljica</option>
+      </select>
+      <button class="btn btn-secondary" onclick="saveEdit()">💾 Sačuvaj</button>
+      <button class="btn btn-danger" onclick="deleteLayer()">🗑️ Obriši</button>
+    </div>
+  </div>
+
+  <div id="tab-photo" style="display:none">
+    <div class="panel">
+      <h3>📷 Upload fotografije</h3>
+      <input type="file" id="photoFile" accept="image/*" onchange="loadPhoto(event)">
+      <button class="btn btn-secondary" onclick="document.getElementById('photoFile').click()">📂 Odaberi sliku</button>
+      <img id="photoPreview" class="image-preview" style="display:none;">
+    </div>
+
+    <div class="panel">
+      <h3>🎨 Obrada fotografije</h3>
+      <label>Metoda konverzije</label>
+      <select id="photoMethod">
+        <option value="dither">Dithering (Floyd-Steinberg)</option>
+        <option value="bayer">Bayer Matrix</option>
+        <option value="threshold">Threshold</option>
+        <option value="edge">Edge Detection</option>
+        <option value="vector">Vectorize (trace)</option>
+        <option value="halftone">Halftone dots</option>
+        <option value="stipple">Stipple</option>
+      </select>
+      <label>Rezolucija (DPI)</label>
+      <input type="number" id="photoDPI" value="300" min="72" max="600">
+      <label>Threshold</label>
+      <input type="range" id="photoThreshold" min="0" max="255" value="128" oninput="processPhoto()">
+      <label>Kontrast</label>
+      <input type="range" id="photoContrast" min="0" max="200" value="100" oninput="processPhoto()">
+      <label>Oštrina</label>
+      <input type="range" id="photoSharpness" min="0" max="100" value="50" oninput="processPhoto()">
+      <button class="btn btn-primary" onclick="processPhoto()">🔄 Obradi sliku</button>
+      <button class="btn btn-success" onclick="addPhotoAsLayer()">➕ Dodaj kao sloj</button>
+    </div>
+
+    <div class="panel">
+      <h3>👁️ Preview gravure</h3>
+      <canvas id="engravePreview" width="400" height="400" class="engrave-preview"></canvas>
+    </div>
+  </div>
+
+  <div id="tab-engrave" style="display:none">
+    <div class="panel">
+      <h3>🎨 Napredna gravura</h3>
+      <label>Tip gravure</label>
+      <select id="engraveType">
+        <option value="solid">Solid fill</option>
+        <option value="lines">Horizontal lines</option>
+        <option value="crosshatch">Crosshatch</option>
+        <option value="dots">Dot pattern</option>
+        <option value="wave">Wave pattern</option>
+        <option value="spiral">Spiral</option>
+      </select>
+      <label>Gustoća linija (mm)</label>
+      <input type="number" id="engraveDensity" value="0.5" min="0.1" max="5" step="0.1">
+      <label>Dubina gravure</label>
+      <input type="range" id="engraveDepth" min="0" max="100" value="50">
+      <label>Smjer</label>
+      <select id="engraveDirection">
+        <option value="horizontal">Horizontalno</option>
+        <option value="vertical">Vertikalno</option>
+        <option value="diagonal">Dijagonalno</option>
+      </select>
+      <button class="btn btn-primary" onclick="applyEngrave()">🎨 Primijeni gravuru</button>
+    </div>
+
+    <div class="panel">
+      <h3>✨ Efekti</h3>
+      <label>Blur</label>
+      <input type="range" id="engraveBlur" min="0" max="10" value="0">
+      <label>Noise</label>
+      <input type="range" id="engraveNoise" min="0" max="100" value="0">
+      <label>Vignette</label>
+      <input type="range" id="engraveVignette" min="0" max="100" value="0">
+    </div>
+  </div>
+
+  <div id="tab-templates" style="display:none">
+    <div class="panel">
+      <h3>📦 Gotovi template-i</h3>
+      <button class="btn btn-primary" onclick="loadTemplate('lantern')">🏮 Lampion (hex)</button>
+      <button class="btn btn-primary" onclick="loadTemplate('house')">🏠 Kućica</button>
+      <button class="btn btn-primary" onclick="loadTemplate('ornament')">🎄 Kugla ukras</button>
+      <button class="btn btn-primary" onclick="loadTemplate('train')">🚂 Voz</button>
+      <button class="btn btn-primary" onclick="loadTemplate('tree')">🌲 Jelka 3D</button>
+      <button class="btn btn-primary" onclick="loadTemplate('bridge')">🌉 Most</button>
+    </div>
+    <div class="panel">
+      <h3>ℹ️ Uputstvo</h3>
+      <p style="font-size:12px; color:#aaa; line-height:1.6;">
+        <b>Optimizacija:</b> Automatski slaže slojeve na ploču<br>
+        <b>Foto gravura:</b> Upload sliku → obradi → dodaj kao sloj<br>
+        <b>Napredna gravura:</b> Pattern-i za dekoraciju<br>
+        <br>
+        <b>Boje u SVG:</b><br>
+        🔴 Crvena = rezanje (cut)<br>
+        🔵 Plava = graviranje (engrave)<br>
+        ⚫ Crna = unutrašnji rez
+      </p>
+    </div>
+  </div>
+
+  <div id="tab-import" style="display:none">
+    <div class="panel">
+      <h3>📥 Import SVG</h3>
+      <input type="file" id="svgFile" accept=".svg" onchange="importSVG(event)">
+      <button class="btn btn-secondary" onclick="document.getElementById('svgFile').click()">📂 Odaberi file</button>
+    </div>
+    <div class="panel">
+      <h3>📋 Paste SVG kod</h3>
+      <textarea id="pasteSVG" style="width:100%; height:100px; background:#1a1a2e; color:#53d8fb; border:1px solid #0f3460; border-radius:6px; padding:8px; font-family:monospace; font-size:11px;" placeholder="Zalijepi SVG kod ovdje..."></textarea>
+      <button class="btn btn-primary" onclick="importFromPaste()">📋 Importuj iz paste</button>
+    </div>
+  </div>
+</div>
+
+<div id="main">
+  <div id="toolbar">
+    <div class="group">
+      <label>View:</label>
+      <select id="viewMode" onchange="render3D()">
+        <option value="3d">3D Preview</option>
+        <option value="top">Top view</option>
+        <option value="side">Side view</option>
+        <option value="flat">Flat layout (ploče)</option>
+        <option value="engrave">Engrave preview</option>
+      </select>
+    </div>
+    <div class="group">
+      <label>Rotate X:</label>
+      <input type="range" id="rotX" min="-180" max="180" value="25" oninput="render3D()">
+      <label>Rotate Y:</label>
+      <input type="range" id="rotY" min="-180" max="180" value="35" oninput="render3D()">
+    </div>
+    <div class="group">
+      <label>Zoom:</label>
+      <input type="range" id="zoom" min="0.3" max="3" value="1" step="0.1" oninput="render3D()">
+    </div>
+    <div class="group">
+      <label>Sheet:</label>
+      <select id="sheetSelect" onchange="render3D()"></select>
+    </div>
+  </div>
+
+  <div id="canvas-area">
+    <div id="preview3d">
+      <canvas id="canvas3d"></canvas>
+    </div>
+    <div id="svg-preview">
+      <div id="fabAgentStatus" role="status" aria-live="polite"></div>
+      <div id="svgContent"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="codeModal">
+  <div class="modal-content">
+    <h2>SVG Kod</h2>
+    <div class="sheet-tabs" id="sheetTabs"></div>
+    <textarea id="svgCode" readonly></textarea>
+    <button class="btn btn-primary" onclick="copyCode()">📋 Kopiraj</button>
+    <button class="btn btn-danger" onclick="closeModal()">Zatvori</button>
+  </div>
+</div>
+
+<script>
+let state = {
+  projectName: 'MojKit',
+  matThickness: 3,
+  slotWidth: 3.2,
+  bedW: 400,
+  bedH: 400,
+  layerGap: 2,
+  cutColor: '#ff0000',
+  engraveColor: '#0000ff',
+  layers: [],
+  selectedLayer: -1,
+  sheets: [],
+  photoData: null,
+  packingAlgo: 'shelf',
+  allowRotation: 0,
+  optimizationStats: { sheets: 0, efficiency: 0, waste: 0 }
+};
+
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('[id^="tab-"]').forEach(t => t.style.display = 'none');
+  event.target.classList.add('active');
+  document.getElementById('tab-' + name).style.display = 'block';
+}
+
+function updateProject() {
+  state.projectName = document.getElementById('projName').value;
+  state.matThickness = parseFloat(document.getElementById('matThickness').value);
+  state.slotWidth = parseFloat(document.getElementById('slotWidth').value);
+  state.bedW = parseFloat(document.getElementById('bedW').value);
+  state.bedH = parseFloat(document.getElementById('bedH').value);
+  state.layerGap = parseFloat(document.getElementById('layerGap').value);
+  state.cutColor = document.getElementById('cutColor').value;
+  state.engraveColor = document.getElementById('engraveColor').value;
+  state.packingAlgo = document.getElementById('packingAlgo').value;
+  state.allowRotation = document.getElementById('allowRotation').value;
+  calculateSheets();
+  render3D();
+  updateSVGPreview();
+}
+
+function addLayer() {
+  const shape = document.getElementById('layerShape').value;
+  const w = parseFloat(document.getElementById('layerW').value);
+  const h = parseFloat(document.getElementById('layerH').value);
+  const r = parseFloat(document.getElementById('layerR').value);
+  const tabs = parseInt(document.getElementById('layerTabs').value);
+  const tabSize = parseFloat(document.getElementById('tabSize').value);
+
+  const layer = {
+    id: Date.now(),
+    name: `Sloj ${state.layers.length + 1}`,
+    shape, w, h, r, tabs, tabSize,
+    x: 0, y: 0, z: state.layers.length * 5,
+    rotation: 0,
+    decoration: 'none',
+    color: '#d4a574',
+    customPath: null,
+    engraveData: null,
+    isPhoto: false
+  };
+
+  state.layers.push(layer);
+  state.selectedLayer = state.layers.length - 1;
+  calculateSheets();
+  renderLayersList();
+  render3D();
+  updateSVGPreview();
+}
+
+// BIN PACKING ALGORITHMS
+function calculateSheets() {
+  state.sheets = [];
+  const padding = 10;
+  const gap = state.layerGap;
+
+  let items = state.layers.map((layer, idx) => {
+    const pts = getShapePoints(layer);
+    const bbox = getBBox(pts);
+    return {
+      layer,
+      w: bbox.w + padding * 2,
+      h: bbox.h + padding * 2,
+      bbox,
+      idx
+    };
+  });
+
+  // Sort by area (largest first) for better packing
+  items.sort((a, b) => (b.w * b.h) - (a.w * a.h));
+
+  if (state.packingAlgo === 'shelf') {
+    shelfPacking(items, padding, gap);
+  } else if (state.packingAlgo === 'guillotine') {
+    guillotinePacking(items, padding, gap);
+  } else {
+    maxRectsPacking(items, padding, gap);
+  }
+
+  updateOptimizationStats();
+  updateSheetSelect();
+}
+
+function shelfPacking(items, padding, gap) {
+  let currentSheet = [];
+  let currentX = 10;
+  let currentY = 10;
+  let shelfHeight = 0;
+  let maxHeight = 0;
+
+  items.forEach(item => {
+    let w = item.w;
+    let h = item.h;
+
+    if (state.allowRotation === '90' && w > state.bedW - 20 && h <= state.bedW - 20) {
+      [w, h] = [h, w];
+    }
+
+    if (currentX + w > state.bedW - 10) {
+      currentX = 10;
+      currentY += shelfHeight + gap;
+      shelfHeight = 0;
+    }
+
+    if (currentY + h > state.bedH - 10) {
+      state.sheets.push(currentSheet);
+      currentSheet = [];
+      currentX = 10;
+      currentY = 10;
+      shelfHeight = 0;
+      maxHeight = 0;
+    }
+
+    currentSheet.push({
+      layer: item.layer,
+      x: currentX + padding,
+      y: currentY + padding,
+      bbox: item.bbox,
+      rotation: w !== item.w ? 90 : 0
+    });
+
+    currentX += w + gap;
+    if (h > shelfHeight) shelfHeight = h;
+    if (h > maxHeight) maxHeight = h;
+  });
+
+  if (currentSheet.length > 0) {
+    state.sheets.push(currentSheet);
+  }
+}
+
+function guillotinePacking(items, padding, gap) {
+  let currentSheet = [];
+  let freeRects = [{ x: 10, y: 10, w: state.bedW - 20, h: state.bedH - 20 }];
+
+  items.forEach(item => {
+    let bestRect = null;
+    let bestScore = Infinity;
+    let bestRotation = 0;
+
+    freeRects.forEach((rect, rectIdx) => {
+      // Try without rotation
+      if (item.w <= rect.w && item.h <= rect.h) {
+        const score = Math.min(rect.w - item.w, rect.h - item.h);
+        if (score < bestScore) {
+          bestScore = score;
+          bestRect = rectIdx;
+          bestRotation = 0;
+        }
+      }
+      // Try with rotation
+      if (state.allowRotation !== '0' && item.h <= rect.w && item.w <= rect.h) {
+        const score = Math.min(rect.w - item.h, rect.h - item.w);
+        if (score < bestScore) {
+          bestScore = score;
+          bestRect = rectIdx;
+          bestRotation = 90;
+        }
+      }
+    });
+
+    if (bestRect !== null) {
+      const rect = freeRects[bestRect];
+      const w = bestRotation === 90 ? item.h : item.w;
+      const h = bestRotation === 90 ? item.w : item.h;
+
+      currentSheet.push({
+        layer: item.layer,
+        x: rect.x + padding,
+        y: rect.y + padding,
+        bbox: item.bbox,
+        rotation: bestRotation
+      });
+
+      // Split remaining space
+      const newRects = [];
+      if (rect.w - w > 0) {
+        newRects.push({ x: rect.x + w + gap, y: rect.y, w: rect.w - w - gap, h: h });
+      }
+      if (rect.h - h > 0) {
+        newRects.push({ x: rect.x, y: rect.y + h + gap, w: rect.w, h: rect.h - h - gap });
+      }
+
+      freeRects.splice(bestRect, 1, ...newRects);
+    } else {
+      // Need new sheet
+      state.sheets.push(currentSheet);
+      currentSheet = [];
+      freeRects = [{ x: 10, y: 10, w: state.bedW - 20, h: state.bedH - 20 }];
+      
+      const w = item.w;
+      const h = item.h;
+      currentSheet.push({
+        layer: item.layer,
+        x: 10 + padding,
+        y: 10 + padding,
+        bbox: item.bbox,
+        rotation: 0
+      });
+      freeRects = [{ x: 10 + w + gap, y: 10, w: state.bedW - 20 - w - gap, h: h },
+                   { x: 10, y: 10 + h + gap, w: state.bedW - 20, h: state.bedH - 20 - h - gap }];
+    }
+  });
+
+  if (currentSheet.length > 0) {
+    state.sheets.push(currentSheet);
+  }
+}
+
+function maxRectsPacking(items, padding, gap) {
+  let currentSheet = [];
+  let freeRects = [{ x: 10, y: 10, w: state.bedW - 20, h: state.bedH - 20 }];
+
+  items.forEach(item => {
+    let bestRect = null;
+    let bestScore = Infinity;
+    let bestRotation = 0;
+
+    freeRects.forEach((rect, rectIdx) => {
+      if (item.w <= rect.w && item.h <= rect.h) {
+        const score = Math.min(rect.w - item.w, rect.h - item.h);
+        if (score < bestScore) {
+          bestScore = score;
+          bestRect = rectIdx;
+          bestRotation = 0;
+        }
+      }
+      if (state.allowRotation !== '0' && item.h <= rect.w && item.w <= rect.h) {
+        const score = Math.min(rect.w - item.h, rect.h - item.w);
+        if (score < bestScore) {
+          bestScore = score;
+          bestRect = rectIdx;
+          bestRotation = 90;
+        }
+      }
+    });
+
+    if (bestRect !== null) {
+      const rect = freeRects[bestRect];
+      const w = bestRotation === 90 ? item.h : item.w;
+      const h = bestRotation === 90 ? item.w : item.h;
+
+      currentSheet.push({
+        layer: item.layer,
+        x: rect.x + padding,
+        y: rect.y + padding,
+        bbox: item.bbox,
+        rotation: bestRotation
+      });
+
+      const newRects = [];
+      if (rect.w - w > 0) {
+        newRects.push({ x: rect.x + w + gap, y: rect.y, w: rect.w - w - gap, h: rect.h });
+      }
+      if (rect.h - h > 0) {
+        newRects.push({ x: rect.x, y: rect.y + h + gap, w: w, h: rect.h - h - gap });
+      }
+
+      freeRects.splice(bestRect, 1, ...newRects);
+    } else {
+      state.sheets.push(currentSheet);
+      currentSheet = [];
+      freeRects = [{ x: 10, y: 10, w: state.bedW - 20, h: state.bedH - 20 }];
+      
+      currentSheet.push({
+        layer: item.layer,
+        x: 10 + padding,
+        y: 10 + padding,
+        bbox: item.bbox,
+        rotation: 0
+      });
+      freeRects = [{ x: 10 + item.w + gap, y: 10, w: state.bedW - 20 - item.w - gap, h: state.bedH - 20 },
+                   { x: 10, y: 10 + item.h + gap, w: state.bedW - 20, h: state.bedH - 20 - item.h - gap }];
+    }
+  });
+
+  if (currentSheet.length > 0) {
+    state.sheets.push(currentSheet);
+  }
+}
+
+function updateOptimizationStats() {
+  const totalArea = state.bedW * state.bedH * state.sheets.length;
+  let usedArea = 0;
+  state.layers.forEach(l => {
+    const pts = getShapePoints(l);
+    const bbox = getBBox(pts);
+    usedArea += bbox.w * bbox.h;
+  });
+  const efficiency = ((usedArea / totalArea) * 100).toFixed(1);
+  const waste = (100 - efficiency).toFixed(1);
+
+  state.optimizationStats = {
+    sheets: state.sheets.length,
+    efficiency,
+    waste
+  };
+
+  document.getElementById('optimizationStats').innerHTML = `
+    <div class="optimization-stats">
+      📊 Ploče: ${state.sheets.length} | Iskorištenost: ${efficiency}% | Otpad: ${waste}%
+    </div>
+  `;
+}
+
+function optimizeLayout() {
+  calculateSheets();
+  render3D();
+  updateSVGPreview();
+  alert(`Optimizacija završena!\nPloče: ${state.sheets.length}\nIskorištenost: ${state.optimizationStats.efficiency}%`);
+}
+
+function getBBox(pts) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  pts.forEach(p => {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  });
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
+function updateSheetSelect() {
+  const sel = document.getElementById('sheetSelect');
+  sel.innerHTML = state.sheets.map((s, i) => `<option value="${i}">Ploča ${i + 1} (${s.length} slojeva)</option>`).join('');
+}
+
+function renderLayersList() {
+  const list = document.getElementById('layersList');
+  list.innerHTML = state.layers.map((l, i) => `
+    <div class="layer-item ${i === state.selectedLayer ? 'active' : ''}" draggable="true" ondragstart="dragStart(event, ${i})" ondragover="dragOver(event)" ondrop="drop(event, ${i})">
+      <span onclick="selectLayer(${i})">${l.name} [${l.shape}] ${l.w}×${l.h}</span>
+      <span class="del" onclick="quickDelete(${i})">✕</span>
+    </div>
+  `).join('');
+}
+
+let dragIdx = -1;
+function dragStart(e, i) { dragIdx = i; }
+function dragOver(e) { e.preventDefault(); }
+function drop(e, i) {
+  e.preventDefault();
+  if (dragIdx === i) return;
+  const item = state.layers.splice(dragIdx, 1)[0];
+  state.layers.splice(i, 0, item);
+  state.selectedLayer = i;
+  calculateSheets();
+  renderLayersList();
+  render3D();
+  updateSVGPreview();
+}
+
+function selectLayer(i) {
+  state.selectedLayer = i;
+  const l = state.layers[i];
+  document.getElementById('editPanel').style.display = 'block';
+  document.getElementById('editName').value = l.name;
+  document.getElementById('editX').value = l.x;
+  document.getElementById('editY').value = l.y;
+  document.getElementById('editZ').value = l.z;
+  document.getElementById('editRot').value = l.rotation;
+  document.getElementById('editDecor').value = l.decoration;
+  renderLayersList();
+}
+
+function saveEdit() {
+  if (state.selectedLayer < 0) return;
+  const l = state.layers[state.selectedLayer];
+  l.name = document.getElementById('editName').value;
+  l.x = parseFloat(document.getElementById('editX').value);
+  l.y = parseFloat(document.getElementById('editY').value);
+  l.z = parseFloat(document.getElementById('editZ').value);
+  l.rotation = parseFloat(document.getElementById('editRot').value);
+  l.decoration = document.getElementById('editDecor').value;
+  calculateSheets();
+  renderLayersList();
+  render3D();
+  updateSVGPreview();
+}
+
+function deleteLayer() {
+  if (state.selectedLayer < 0) return;
+  state.layers.splice(state.selectedLayer, 1);
+  state.selectedLayer = -1;
+  document.getElementById('editPanel').style.display = 'none';
+  calculateSheets();
+  renderLayersList();
+  render3D();
+  updateSVGPreview();
+}
+
+function quickDelete(i) {
+  state.layers.splice(i, 1);
+  if (state.selectedLayer >= state.layers.length) state.selectedLayer = state.layers.length - 1;
+  calculateSheets();
+  renderLayersList();
+  render3D();
+  updateSVGPreview();
+}
+
+function render3D() {
+  const canvas = document.getElementById('canvas3d');
+  const container = document.getElementById('preview3d');
+  canvas.width = container.clientWidth;
+  canvas.height = container.clientHeight;
+  const ctx = canvas.getContext('2d');
+  const viewMode = document.getElementById('viewMode').value;
+  const rotX = parseFloat(document.getElementById('rotX').value) * Math.PI / 180;
+  const rotY = parseFloat(document.getElementById('rotY').value) * Math.PI / 180;
+  const zoom = parseFloat(document.getElementById('zoom').value);
+  const sheetIdx = parseInt(document.getElementById('sheetSelect').value) || 0;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#0d1b2a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (viewMode === 'flat' || viewMode === 'engrave') {
+    renderFlatLayout(ctx, canvas.width, canvas.height, sheetIdx, viewMode === 'engrave');
+    return;
+  }
+
+  const cx = canvas.width / 2;
+  const cy = canvas.height / 2;
+  const scale = 2 * zoom;
+  const spacing = 5;
+
+  const sorted = [...state.layers].sort((a, b) => a.z - b.z);
+
+  sorted.forEach((layer, idx) => {
+    const points = getShapePoints(layer);
+    const thickness = state.matThickness;
+    const zOffset = (layer.z || idx * spacing) * scale;
+
+    const rot = layer.rotation * Math.PI / 180;
+    const rotatedPoints = points.map(p => {
+      let x = p.x * Math.cos(rot) - p.y * Math.sin(rot);
+      let y = p.x * Math.sin(rot) + p.y * Math.cos(rot);
+      return { x, y };
+    });
+
+    const project = (x, y, z) => {
+      let px = x * scale + cx + layer.x * scale;
+      let py = y * scale + cy + layer.y * scale - zOffset;
+      const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+      const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+      let rx = (px - cx) * cosY - (py - cy) * sinY + cx;
+      let ry = (px - cx) * sinY * sinX + (py - cy) * cosX + cy;
+      return { x: rx, y: ry };
+    };
+
+    const backPoints = rotatedPoints.map(p => project(p.x, p.y, -thickness));
+    const frontPoints = rotatedPoints.map(p => project(p.x, p.y, 0));
+
+    ctx.fillStyle = darkenColor(layer.color, 30);
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < frontPoints.length; i++) {
+      const next = (i + 1) % frontPoints.length;
+      ctx.beginPath();
+      ctx.moveTo(frontPoints[i].x, frontPoints[i].y);
+      ctx.lineTo(frontPoints[next].x, frontPoints[next].y);
+      ctx.lineTo(backPoints[next].x, backPoints[next].y);
+      ctx.lineTo(backPoints[i].x, backPoints[i].y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = layer.color;
+    ctx.strokeStyle = '#222';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(frontPoints[0].x, frontPoints[0].y);
+    for (let i = 1; i < frontPoints.length; i++) {
+      ctx.lineTo(frontPoints[i].x, frontPoints[i].y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    if (layer.decoration !== 'none') {
+      drawDecoration(ctx, frontPoints, layer.decoration, layer);
+    }
+
+    if (layer.tabs > 0) {
+      drawTabs3D(ctx, frontPoints, backPoints, layer);
+    }
+  });
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  ctx.lineWidth = 0.5;
+  for (let i = 0; i < canvas.width; i += 30) {
+    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, canvas.height); ctx.stroke();
+  }
+  for (let i = 0; i < canvas.height; i += 30) {
+    ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(canvas.width, i); ctx.stroke();
+  }
+}
+
+function getShapePoints(layer) {
+  if (layer.customPath) {
+    return parseSVGPath(layer.customPath);
+  }
+  const points = [];
+  const n = 64;
+  switch (layer.shape) {
+    case 'rect':
+      points.push({ x: -layer.w/2, y: -layer.h/2 });
+      points.push({ x: layer.w/2, y: -layer.h/2 });
+      points.push({ x: layer.w/2, y: layer.h/2 });
+      points.push({ x: -layer.w/2, y: layer.h/2 });
+      break;
+    case 'circle':
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        points.push({ x: Math.cos(a) * layer.r, y: Math.sin(a) * layer.r });
+      }
+      break;
+    case 'hexagon':
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
+        points.push({ x: Math.cos(a) * layer.r, y: Math.sin(a) * layer.r });
+      }
+      break;
+    case 'arch':
+      const aw = layer.w, ah = layer.h;
+      points.push({ x: -aw/2, y: ah/2 });
+      points.push({ x: -aw/2, y: -ah/2 + aw/2 });
+      for (let i = 0; i <= 20; i++) {
+        const a = Math.PI + (i / 20) * Math.PI;
+        points.push({ x: Math.cos(a) * aw/2, y: -ah/2 + aw/2 + Math.sin(a) * aw/2 });
+      }
+      points.push({ x: aw/2, y: ah/2 });
+      break;
+    case 'triangle':
+      points.push({ x: 0, y: -layer.h/2 });
+      points.push({ x: layer.w/2, y: layer.h/2 });
+      points.push({ x: -layer.w/2, y: layer.h/2 });
+      break;
+    default:
+      points.push({ x: -layer.w/2, y: -layer.h/2 });
+      points.push({ x: layer.w/2, y: -layer.h/2 });
+      points.push({ x: layer.w/2, y: layer.h/2 });
+      points.push({ x: -layer.w/2, y: layer.h/2 });
+  }
+  return points;
+}
+
+function parseSVGPath(pathStr) {
+  const points = [];
+  const commands = pathStr.match(/[MLHVCSQTAZ][^MLHVCSQTAZ]*/gi) || [];
+  let x = 0, y = 0;
+  commands.forEach(cmd => {
+    const type = cmd[0].toUpperCase();
+    const args = cmd.slice(1).trim().split(/[\s,]+/).map(parseFloat);
+    switch (type) {
+      case 'M': x = args[0]; y = args[1]; points.push({x, y}); break;
+      case 'L': x = args[0]; y = args[1]; points.push({x, y}); break;
+      case 'H': x = args[0]; points.push({x, y}); break;
+      case 'V': y = args[0]; points.push({x, y}); break;
+    }
+  });
+  return points.length > 0 ? points : [{x:0,y:0},{x:50,y:0},{x:50,y:50},{x:0,y:50}];
+}
+
+function drawDecoration(ctx, points, type, layer) {
+  ctx.strokeStyle = state.engraveColor;
+  ctx.lineWidth = 1;
+  const cx = points.reduce((s, p) => s + p.x, 0) / points.length;
+  const cy = points.reduce((s, p) => s + p.y, 0) / points.length;
+
+  switch (type) {
+    case 'stars':
+      for (let i = 0; i < 5; i++) {
+        const sx = cx + (Math.random() - 0.5) * layer.w * 0.6;
+        const sy = cy + (Math.random() - 0.5) * layer.h * 0.6;
+        drawStar(ctx, sx, sy, 5, 6, 3);
+      }
+      break;
+    case 'trees':
+      for (let i = 0; i < 3; i++) {
+        drawTree(ctx, cx + (i - 1) * 20, cy + 10, 8);
+      }
+      break;
+    case 'windows':
+      ctx.strokeRect(cx - 15, cy - 20, 12, 15);
+      ctx.strokeRect(cx + 3, cy - 20, 12, 15);
+      ctx.beginPath(); ctx.arc(cx, cy + 10, 8, 0, Math.PI * 2); ctx.stroke();
+      break;
+    case 'arch':
+      ctx.beginPath();
+      ctx.arc(cx, cy - 10, 15, Math.PI, 0);
+      ctx.lineTo(cx + 15, cy + 15);
+      ctx.lineTo(cx - 15, cy + 15);
+      ctx.closePath();
+      ctx.stroke();
+      break;
+    case 'cross':
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 20); ctx.lineTo(cx, cy + 20);
+      ctx.moveTo(cx - 12, cy - 10); ctx.lineTo(cx + 12, cy - 10);
+      ctx.stroke();
+      break;
+    case 'snowflake':
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(a) * 15, cy + Math.sin(a) * 15);
+        ctx.stroke();
+      }
+      break;
+  }
+}
+
+function drawStar(ctx, cx, cy, spikes, outerR, innerR) {
+  let rot = Math.PI / 2 * 3;
+  let step = Math.PI / spikes;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - outerR);
+  for (let i = 0; i < spikes; i++) {
+    ctx.lineTo(cx + Math.cos(rot) * outerR, cy + Math.sin(rot) * outerR);
+    rot += step;
+    ctx.lineTo(cx + Math.cos(rot) * innerR, cy + Math.sin(rot) * innerR);
+    rot += step;
+  }
+  ctx.closePath();
+  ctx.stroke();
+}
+
+function drawTree(ctx, x, y, size) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - size);
+  ctx.lineTo(x + size * 0.6, y + size * 0.5);
+  ctx.lineTo(x - size * 0.6, y + size * 0.5);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x, y - size * 0.5);
+  ctx.lineTo(x + size * 0.5, y + size);
+  ctx.lineTo(x - size * 0.5, y + size);
+  ctx.closePath();
+  ctx.stroke();
+}
+
+function drawTabs3D(ctx, front, back, layer) {
+  const n = front.length;
+  const tabCount = layer.tabs;
+  const tabSize = layer.tabSize * 2;
+
+  for (let t = 0; t < tabCount; t++) {
+    const edgeIdx = Math.floor((t / tabCount) * n);
+    const nextIdx = (edgeIdx + 1) % n;
+    const mx = (front[edgeIdx].x + front[nextIdx].x) / 2;
+    const my = (front[edgeIdx].y + front[nextIdx].y) / 2;
+    const len = Math.sqrt((front[nextIdx].x - front[edgeIdx].x) ** 2 + (front[nextIdx].y - front[edgeIdx].y) ** 2);
+    const nx = -(front[nextIdx].y - front[edgeIdx].y) / len;
+    const ny = (front[nextIdx].x - front[edgeIdx].x) / len;
+
+    ctx.fillStyle = '#c4956a';
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(mx - nx * 3, my - ny * 3);
+    ctx.lineTo(mx + nx * 3, my + ny * 3);
+    ctx.lineTo(mx + nx * 3 + nx * tabSize * 0.3, my + ny * 3 + ny * tabSize * 0.3);
+    ctx.lineTo(mx - nx * 3 + nx * tabSize * 0.3, my - ny * 3 + ny * tabSize * 0.3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+function darkenColor(hex, amount) {
+  const num = parseInt(hex.slice(1), 16);
+  const r = Math.max(0, (num >> 16) - amount);
+  const g = Math.max(0, ((num >> 8) & 0xff) - amount);
+  const b = Math.max(0, (num & 0xff) - amount);
+  return `rgb(${r},${g},${b})`;
+}
+
+function renderFlatLayout(ctx, w, h, sheetIdx, showEngrave) {
+  const sheet = state.sheets[sheetIdx] || state.sheets[0];
+  if (!sheet) return;
+
+  const scale = Math.min((w - 40) / state.bedW, (h - 40) / state.bedH);
+  const offsetX = 20;
+  const offsetY = 20;
+
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(offsetX, offsetY, state.bedW * scale, state.bedH * scale);
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(offsetX, offsetY, state.bedW * scale, state.bedH * scale);
+
+  sheet.forEach(({ layer, x, y, bbox, rotation }) => {
+    const pts = getShapePoints(layer);
+    const cx = offsetX + x * scale;
+    const cy = offsetY + y * scale;
+
+    ctx.strokeStyle = state.cutColor;
+    ctx.lineWidth = 1;
+    ctx.fillStyle = 'rgba(212,165,116,0.3)';
+
+    ctx.save();
+    if (rotation) {
+      ctx.translate(cx, cy);
+      ctx.rotate(rotation * Math.PI / 180);
+      ctx.translate(-cx, -cy);
+    }
+
+    ctx.beginPath();
+    pts.forEach((p, j) => {
+      const px = cx + p.x * scale;
+      const py = cy + p.y * scale;
+      if (j === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    if (layer.tabs > 0) {
+      for (let t = 0; t < layer.tabs; t++) {
+        const edgeIdx = Math.floor((t / layer.tabs) * pts.length);
+        const nextIdx = (edgeIdx + 1) % pts.length;
+        const mx = cx + (pts[edgeIdx].x + pts[nextIdx].x) / 2 * scale;
+        const my = cy + (pts[edgeIdx].y + pts[nextIdx].y) / 2 * scale;
+        const len = Math.sqrt((pts[nextIdx].x - pts[edgeIdx].x) ** 2 + (pts[nextIdx].y - pts[edgeIdx].y) ** 2) * scale;
+        const nx = -(pts[nextIdx].y - pts[edgeIdx].y) / (len / scale);
+        const ny = (pts[nextIdx].x - pts[edgeIdx].x) / (len / scale);
+        const ts = layer.tabSize * scale * 0.5;
+
+        ctx.fillStyle = 'rgba(233,69,96,0.5)';
+        ctx.beginPath();
+        ctx.moveTo(mx - nx * 2, my - ny * 2);
+        ctx.lineTo(mx + nx * 2, my + ny * 2);
+        ctx.lineTo(mx + nx * 2 + nx * ts * 0.3, my + ny * 2 + ny * ts * 0.3);
+        ctx.lineTo(mx - nx * 2 + nx * ts * 0.3, my - ny * 2 + ny * ts * 0.3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    if (showEngrave && layer.engraveData) {
+      ctx.drawImage(layer.engraveData, cx - bbox.w/2 * scale, cy - bbox.h/2 * scale, bbox.w * scale, bbox.h * scale);
+    }
+
+    ctx.restore();
+
+    ctx.fillStyle = '#000';
+    ctx.font = `${10 * scale}px sans-serif`;
+    ctx.fillText(layer.name, cx - 20 * scale, cy - bbox.h / 2 * scale - 5);
+  });
+
+  ctx.fillStyle = '#e94560';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText(`Ploča ${sheetIdx + 1} / ${state.sheets.length}`, offsetX, offsetY - 10);
+}
+
+// PHOTO PROCESSING
+function loadPhoto(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const img = new Image();
+    img.onload = () => {
+      state.photoData = img;
+      document.getElementById('photoPreview').src = e.target.result;
+      document.getElementById('photoPreview').style.display = 'block';
+      processPhoto();
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function processPhoto() {
+  if (!state.photoData) return;
+  
+  const canvas = document.getElementById('engravePreview');
+  const ctx = canvas.getContext('2d');
+  const method = document.getElementById('photoMethod').value;
+  const threshold = parseInt(document.getElementById('photoThreshold').value);
+  const contrast = parseInt(document.getElementById('photoContrast').value) / 100;
+  const sharpness = parseInt(document.getElementById('photoSharpness').value) / 100;
+
+  const scale = Math.min(canvas.width / state.photoData.width, canvas.height / state.photoData.height);
+  const w = state.photoData.width * scale;
+  const h = state.photoData.height * scale;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(state.photoData, 0, 0, w, h);
+
+  const imageData = ctx.getImageData(0, 0, w, h);
+  const data = imageData.data;
+
+  // Apply contrast
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = ((data[i] - 128) * contrast + 128);
+    data[i+1] = ((data[i+1] - 128) * contrast + 128);
+    data[i+2] = ((data[i+2] - 128) * contrast + 128);
+  }
+
+  // Convert to grayscale
+  for (let i = 0; i < data.length; i += 4) {
+    const gray = data[i] * 0.299 + data[i+1] * 0.587 + data[i+2] * 0.114;
+    data[i] = data[i+1] = data[i+2] = gray;
+  }
+
+  // Apply method
+  if (method === 'threshold') {
+    for (let i = 0; i < data.length; i += 4) {
+      const val = data[i] < threshold ? 0 : 255;
+      data[i] = data[i+1] = data[i+2] = val;
+    }
+  } else if (method === 'dither') {
+    floydSteinbergDither(data, w, h, threshold);
+  } else if (method === 'bayer') {
+    bayerDither(data, w, h);
+  } else if (method === 'edge') {
+    edgeDetection(data, w, h);
+  } else if (method === 'halftone') {
+    halftone(data, w, h, threshold);
+  } else if (method === 'stipple') {
+    stipple(data, w, h, threshold);
+  }
+
+  ctx.putImageData(imageData, 0, 0);
+}
+
+function floydSteinbergDither(data, w, h, threshold) {
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      const oldPixel = data[idx];
+      const newPixel = oldPixel < threshold ? 0 : 255;
+      const error = oldPixel - newPixel;
+      data[idx] = data[idx+1] = data[idx+2] = newPixel;
+
+      if (x + 1 < w) data[idx + 4] += error * 7/16;
+      if (y + 1 < h) {
+        if (x > 0) data[idx + w*4 - 4] += error * 3/16;
+        data[idx + w*4] += error * 5/16;
+        if (x + 1 < w) data[idx + w*4 + 4] += error * 1/16;
+      }
+    }
+  }
+}
+
+function bayerDither(data, w, h) {
+  const bayer = [
+    [0, 8, 2, 10],
+    [12, 4, 14, 6],
+    [3, 11, 1, 9],
+    [15, 7, 13, 5]
+  ];
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      const threshold = (bayer[y % 4][x % 4] / 16) * 255;
+      const val = data[idx] < threshold ? 0 : 255;
+      data[idx] = data[idx+1] = data[idx+2] = val;
+    }
+  }
+}
+
+function edgeDetection(data, w, h) {
+  const copy = new Uint8ClampedArray(data);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const idx = (y * w + x) * 4;
+      const gx = -copy[((y-1)*w+(x-1))*4] + copy[((y-1)*w+(x+1))*4]
+                 -2*copy[(y*w+(x-1))*4] + 2*copy[(y*w+(x+1))*4]
+                 -copy[((y+1)*w+(x-1))*4] + copy[((y+1)*w+(x+1))*4];
+      const gy = -copy[((y-1)*w+(x-1))*4] - 2*copy[((y-1)*w+x)*4] - copy[((y-1)*w+(x+1))*4]
+                 +copy[((y+1)*w+(x-1))*4] + 2*copy[((y+1)*w+x)*4] + copy[((y+1)*w+(x+1))*4];
+      const val = Math.sqrt(gx*gx + gy*gy) > 100 ? 0 : 255;
+      data[idx] = data[idx+1] = data[idx+2] = val;
+    }
+  }
+}
+
+function halftone(data, w, h, threshold) {
+  const dotSize = 4;
+  for (let y = 0; y < h; y += dotSize) {
+    for (let x = 0; x < w; x += dotSize) {
+      let sum = 0;
+      let count = 0;
+      for (let dy = 0; dy < dotSize && y+dy < h; dy++) {
+        for (let dx = 0; dx < dotSize && x+dx < w; dx++) {
+          const idx = ((y+dy) * w + (x+dx)) * 4;
+          sum += data[idx];
+          count++;
+        }
+      }
+      const avg = sum / count;
+      const radius = (1 - avg/255) * dotSize/2;
+      const cx = x + dotSize/2;
+      const cy = y + dotSize/2;
+      for (let dy = 0; dy < dotSize && y+dy < h; dy++) {
+        for (let dx = 0; dx < dotSize && x+dx < w; dx++) {
+          const idx = ((y+dy) * w + (x+dx)) * 4;
+          const dist = Math.sqrt((x+dx-cx)**2 + (y+dy-cy)**2);
+          const val = dist < radius ? 0 : 255;
+          data[idx] = data[idx+1] = data[idx+2] = val;
+        }
+      }
+    }
+  }
+}
+
+function stipple(data, w, h, threshold) {
+  for (let i = 0; i < data.length; i += 4) {
+    const noise = (Math.random() - 0.5) * 50;
+    const val = data[i] + noise < threshold ? 0 : 255;
+    data[i] = data[i+1] = data[i+2] = val;
+  }
+}
+
+function addPhotoAsLayer() {
+  if (!state.photoData) { alert('Prvo uploaduj sliku!'); return; }
+  
+  const canvas = document.getElementById('engravePreview');
+  const layer = {
+    id: Date.now(),
+    name: 'Foto gravura',
+    shape: 'rect',
+    w: canvas.width,
+    h: canvas.height,
+    r: 0,
+    tabs: 0,
+    tabSize: 0,
+    x: 0, y: 0, z: state.layers.length * 5,
+    rotation: 0,
+    decoration: 'none',
+    color: '#d4a574',
+    customPath: null,
+    engraveData: canvas,
+    isPhoto: true
+  };
+
+  state.layers.push(layer);
+  state.selectedLayer = state.layers.length - 1;
+  calculateSheets();
+  renderLayersList();
+  render3D();
+  updateSVGPreview();
+  alert('Foto gravura dodana kao sloj!');
+}
+
+function applyEngrave() {
+  if (state.selectedLayer < 0) { alert('Odaberi sloj!'); return; }
+  const layer = state.layers[state.selectedLayer];
+  const type = document.getElementById('engraveType').value;
+  const density = parseFloat(document.getElementById('engraveDensity').value);
+  layer.engravePattern = { type, density };
+  alert('Gravura primijenjena!');
+  render3D();
+  updateSVGPreview();
+}
+
+function generateSVG(layer, offsetX = 0, offsetY = 0) {
+  const pts = getShapePoints(layer);
+  const w = state.bedW;
+  const h = state.bedH;
+  const cx = offsetX + layer.w / 2;
+  const cy = offsetY + layer.h / 2;
+
+  let svg = `  <g id="${layer.name}">`;
+
+  svg += `\n    <path d="M ${cx + pts[0].x} ${cy + pts[0].y}`;
+  for (let i = 1; i < pts.length; i++) {
+    svg += ` L ${cx + pts[i].x} ${cy + pts[i].y}`;
+  }
+  svg += ' Z" stroke="' + state.cutColor + '" stroke-width="0.1" fill="none" />';
+
+  if (layer.tabs > 0) {
+    for (let t = 0; t < layer.tabs; t++) {
+      const edgeIdx = Math.floor((t / layer.tabs) * pts.length);
+      const nextIdx = (edgeIdx + 1) % pts.length;
+      const mx = cx + (pts[edgeIdx].x + pts[nextIdx].x) / 2;
+      const my = cy + (pts[edgeIdx].y + pts[nextIdx].y) / 2;
+      const dx = pts[nextIdx].x - pts[edgeIdx].x;
+      const dy = pts[nextIdx].y - pts[edgeIdx].y;
+      const len = Math.sqrt(dx * dx + dy * dy);
+      const nx = -dy / len;
+      const ny = dx / len;
+      const ts = layer.tabSize;
+
+      svg += `\n    <path d="M ${mx - nx * state.slotWidth / 2} ${my - ny * state.slotWidth / 2} L ${mx + nx * state.slotWidth / 2} ${my + ny * state.slotWidth / 2} L ${mx + nx * state.slotWidth / 2 + nx * ts * 0.3} ${my + ny * state.slotWidth / 2 + ny * ts * 0.3} L ${mx - nx * state.slotWidth / 2 + nx * ts * 0.3} ${my - ny * state.slotWidth / 2 + ny * ts * 0.3} Z" stroke="${state.cutColor}" stroke-width="0.1" fill="none" />`;
+    }
+  }
+
+  if (layer.isPhoto && layer.engraveData) {
+    svg += `\n    <image href="${layer.engraveData.toDataURL()}" x="${cx - layer.w/2}" y="${cy - layer.h/2}" width="${layer.w}" height="${layer.h}" />`;
+  } else if (layer.decoration !== 'none') {
+    svg += `\n    <g stroke="${state.engraveColor}" stroke-width="0.15" fill="none">`;
+    svg += generateEngraveSVG(layer, cx, cy);
+    svg += `\n    </g>`;
+  }
+
+  svg += `\n  </g>`;
+  return svg;
+}
+
+function generateEngraveSVG(layer, cx, cy) {
+  let svg = '';
+  switch (layer.decoration) {
+    case 'stars':
+      for (let i = 0; i < 5; i++) {
+        const sx = cx + (Math.random() - 0.5) * layer.w * 0.6;
+        const sy = cy + (Math.random() - 0.5) * layer.h * 0.6;
+        svg += `\n      <path d="${starPath(sx, sy, 5, 6, 3)}" />`;
+      }
+      break;
+    case 'trees':
+      for (let i = 0; i < 3; i++) {
+        const tx = cx + (i - 1) * 20;
+        const ty = cy + 10;
+        svg += `\n      <path d="M ${tx} ${ty - 8} L ${tx + 5} ${ty + 4} L ${tx - 5} ${ty + 4} Z M ${tx} ${ty - 4} L ${tx + 4} ${ty + 8} L ${tx - 4} ${ty + 8} Z" />`;
+      }
+      break;
+    case 'windows':
+      svg += `\n      <rect x="${cx - 15}" y="${cy - 20}" width="12" height="15" />`;
+      svg += `\n      <rect x="${cx + 3}" y="${cy - 20}" width="12" height="15" />`;
+      svg += `\n      <circle cx="${cx}" cy="${cy + 10}" r="8" />`;
+      break;
+    case 'arch':
+      svg += `\n      <path d="M ${cx - 15} ${cy + 15} L ${cx - 15} ${cy - 10} A 15 15 0 0 1 ${cx + 15} ${cy - 10} L ${cx + 15} ${cy + 15} Z" />`;
+      break;
+    case 'cross':
+      svg += `\n      <path d="M ${cx} ${cy - 20} L ${cx} ${cy + 20} M ${cx - 12} ${cy - 10} L ${cx + 12} ${cy - 10}" />`;
+      break;
+    case 'snowflake':
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        svg += `\n      <path d="M ${cx} ${cy} L ${cx + Math.cos(a) * 15} ${cy + Math.sin(a) * 15}" />`;
+      }
+      break;
+  }
+  return svg;
+}
+
+function starPath(cx, cy, spikes, outerR, innerR) {
+  let rot = Math.PI / 2 * 3;
+  let step = Math.PI / spikes;
+  let d = `M ${cx} ${cy - outerR}`;
+  for (let i = 0; i < spikes; i++) {
+    d += ` L ${cx + Math.cos(rot) * outerR} ${cy + Math.sin(rot) * outerR}`;
+    rot += step;
+    d += ` L ${cx + Math.cos(rot) * innerR} ${cy + Math.sin(rot) * innerR}`;
+    rot += step;
+  }
+  return d + ' Z';
+}
+
+function exportSVG() {
+  return buildWithFabAgent(true);
+}
+
+function sendToFabAgent() {
+  return buildWithFabAgent(false);
+}
+
+window.fabAgentJobId = null;
+window.fabAgentAllPresetsVerified = false;
+const FABAGENT_BASE_URL = 'http://127.0.0.1:8000';
+
+function updateFabAgentControls() {
+  const hasJob = Boolean(window.fabAgentJobId);
+  const gcodeButton = document.getElementById('fabAgentGcodeButton');
+  const sendButton = document.getElementById('fabAgentSendButton');
+  const gate = document.getElementById('fabAgentPresetGate');
+  gcodeButton.disabled = !hasJob;
+  sendButton.disabled = !hasJob || !window.fabAgentAllPresetsVerified;
+  gate.textContent = window.fabAgentAllPresetsVerified
+    ? 'Svi preseti su verificirani.'
+    : 'Slanje na laser je blokirano dok svi preseti ne budu verificirani.';
+}
+
+async function loadFabAgentPresets() {
+  const gate = document.getElementById('fabAgentPresetGate');
+  try {
+    const response = await fetch(`${FABAGENT_BASE_URL}/api/presets`);
+    if (!response.ok) throw new Error(`FabAgent HTTP ${response.status}`);
+    const presets = await response.json();
+    if (!Array.isArray(presets) || presets.length === 0) {
+      throw new Error('FabAgent nije vratio listu preseta.');
+    }
+    window.fabAgentAllPresetsVerified = presets.every(preset => preset.verified === true);
+    updateFabAgentControls();
+  } catch (error) {
+    window.fabAgentAllPresetsVerified = false;
+    updateFabAgentControls();
+    gate.textContent = `Slanje je blokirano: ne mogu provjeriti presete (${error.message}).`;
+  }
+}
+
+async function generateFabAgentGcode() {
+  if (!window.fabAgentJobId) return;
+  const button = document.getElementById('fabAgentGcodeButton');
+  const output = document.getElementById('fabAgentGcode');
+  button.disabled = true;
+  output.value = '';
+  setFabAgentStatus('Tražim G-code od FabAgenta…');
+  try {
+    const x = Number(document.getElementById('fabAgentX').value);
+    const y = Number(document.getElementById('fabAgentY').value);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new Error('Pozicije X i Y moraju biti brojevi.');
+    }
+    const response = await fetch(
+      `${FABAGENT_BASE_URL}/api/jobs/${encodeURIComponent(window.fabAgentJobId)}/gcode`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ x, y })
+      }
+    );
+    const body = await response.json();
+    if (!response.ok || body.ok === false) {
+      throw new Error(body.message || body.error || `FabAgent HTTP ${response.status}`);
+    }
+    if (typeof body.gcode === 'string') {
+      output.value = body.gcode;
+    } else if (typeof body.url === 'string') {
+      const gcodeResponse = await fetch(new URL(body.url, FABAGENT_BASE_URL));
+      if (!gcodeResponse.ok) throw new Error(`Preuzimanje G-codea nije uspjelo (HTTP ${gcodeResponse.status}).`);
+      output.value = await gcodeResponse.text();
+    } else {
+      throw new Error('FabAgent odgovor ne sadrži G-code ni URL datoteke.');
+    }
+    setFabAgentStatus('G-code je učitan iz FabAgenta.');
+  } catch (error) {
+    setFabAgentStatus(`Greška pri učitavanju G-codea: ${error.message}`, true);
+  } finally {
+    updateFabAgentControls();
+  }
+}
+
+function sendFabAgentJobToLaser() {
+  if (!window.fabAgentJobId || !window.fabAgentAllPresetsVerified) return;
+  if (!confirm('Otvori FabAgent stranicu za laser? Start će i dalje zahtijevati odobren posao i sigurnosnu potvrdu.')) {
+    return;
+  }
+  window.location.href = `/machine?job=${encodeURIComponent(window.fabAgentJobId)}`;
+}
+
+function serializeLayer(layer) {
+  const { engraveData, ...params } = layer;
+  return {
+    ...params,
+    engraveData: layer.isPhoto && engraveData && typeof engraveData.toDataURL === 'function'
+      ? engraveData.toDataURL()
+      : null
+  };
+}
+
+function setFabAgentStatus(message, isError = false) {
+  const status = document.getElementById('fabAgentStatus');
+  status.textContent = message;
+  status.style.color = isError ? '#b00020' : '#176b2c';
+  status.style.padding = '10px';
+}
+
+function showFabAgentSvg(svg) {
+  const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  if (parsed.querySelector('parsererror') || parsed.documentElement.localName !== 'svg') {
+    throw new Error('FabAgent nije vratio ispravan SVG dokument.');
+  }
+
+  const preview = document.getElementById('svgContent');
+  if (window.fabAgentPreviewUrl) URL.revokeObjectURL(window.fabAgentPreviewUrl);
+  window.fabAgentPreviewUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+
+  const image = document.createElement('img');
+  image.alt = 'SVG pregled iz FabAgenta';
+  image.src = window.fabAgentPreviewUrl;
+  image.style.width = '100%';
+  image.style.height = 'auto';
+  preview.replaceChildren(image);
+}
+
+async function buildWithFabAgent(downloadResult) {
+  const mode = document.getElementById('fabAgentSubmissionMode').value;
+  if (mode === 'custom' && state.layers.length === 0) {
+    alert('Nema slojeva!');
+    return;
+  }
+
+  const layer = state.layers[state.selectedLayer >= 0 ? state.selectedLayer : 0] || { name: 'privesak' };
+  const buttons = document.querySelectorAll('#tab-project button');
+  window.fabAgentRequestFailed = false;
+  window.fabAgentJobId = null;
+  document.getElementById('fabAgentGcode').value = '';
+  updateFabAgentControls();
+  buttons.forEach(button => { button.disabled = true; });
+  setFabAgentStatus('Šaljem zahtjev FabAgentu…');
+
+  let endpoint;
+  let payload;
+  if (mode === 'custom') {
+    const sheetIndex = Number(document.getElementById('sheetSelect').value) || 0;
+    const sheet = state.sheets[sheetIndex] || state.sheets[0];
+    if (!sheet) {
+      setFabAgentStatus('Nema raspoređenih slojeva za SVG upload.', true);
+      buttons.forEach(button => { button.disabled = false; });
+      return;
+    }
+    let svg = `<?xml version="1.0" encoding="UTF-8"?>\n`;
+    svg += `<svg xmlns="http://www.w3.org/2000/svg" width="${state.bedW}mm" height="${state.bedH}mm" viewBox="0 0 ${state.bedW} ${state.bedH}">\n`;
+    sheet.forEach(({ layer: sheetLayer, x, y }) => {
+      svg += `${generateSVG(sheetLayer, x, y)}\n`;
+    });
+    svg += '</svg>';
+
+    endpoint = `${FABAGENT_BASE_URL}/api/upload-svg`;
+    payload = {
+      svg,
+      filename: `${state.projectName.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_') || 'dizajn'}.svg`,
+      materijal: 'sperploca_3mm'
+    };
+  } else {
+    endpoint = `${FABAGENT_BASE_URL}/api/build`;
+    payload = {
+      type: 'laser',
+      template: 'privesak',
+      params: {
+        oblik: 'krug',
+        sirina: 40,
+        visina: 40,
+        materijal: 'sperploca_3mm',
+        tekst: 'TEST',
+        visina_teksta: 6,
+        rupa_promjer: 5,
+        rupa_odmak: 2.5,
+        razmak_slova: 1,
+        tekst_pomak_y: 0
+      }
+    };
+  }
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const responseText = await response.text();
+    const contentType = response.headers.get('content-type') || '';
+    let responseBody = responseText;
+
+    if (contentType.includes('application/json')) {
+      try {
+        responseBody = JSON.parse(responseText);
+      } catch {
+        throw new Error('FabAgent je vratio neispravan JSON odgovor.');
+      }
+    }
+
+    if (!response.ok) {
+      const message = typeof responseBody === 'object'
+        ? responseBody.error || responseBody.message
+        : responseBody;
+      throw new Error(`FabAgent HTTP ${response.status}${message ? `: ${message}` : ''}`);
+    }
+    if (responseBody && typeof responseBody === 'object' && responseBody.ok === false) {
+      throw new Error(responseBody.error || responseBody.message || 'FabAgent nije uspio obraditi projekat.');
+    }
+
+    if (!responseBody || typeof responseBody !== 'object' || !responseBody.job_id) {
+      throw new Error('FabAgent odgovor ne sadrži job_id.');
+    }
+    const svgName = Object.keys(responseBody.files || {}).find(name => /\.svg$/i.test(name));
+    if (!svgName) throw new Error('FabAgent odgovor ne sadrži SVG datoteku.');
+    const svgResponse = await fetch(
+      `${FABAGENT_BASE_URL}/jobs/${encodeURIComponent(responseBody.job_id)}/${encodeURIComponent(svgName)}`
+    );
+    if (!svgResponse.ok) throw new Error(`Preuzimanje SVG-a nije uspjelo (HTTP ${svgResponse.status}).`);
+    const svg = await svgResponse.text();
+    if (!svg.trim()) throw new Error('FabAgent je vratio praznu SVG datoteku.');
+
+    window.fabAgentJobId = responseBody.job_id;
+    showFabAgentSvg(svg);
+    setFabAgentStatus('SVG iz FabAgenta je prikazan.');
+    updateFabAgentControls();
+    if (downloadResult) {
+      const filename = `${state.projectName}_${layer.name}`
+        .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_') + '.svg';
+      downloadSVG(svg, filename);
+    }
+  } catch (error) {
+    window.fabAgentRequestFailed = true;
+    window.fabAgentJobId = null;
+    const preview = document.getElementById('svgContent');
+    preview.replaceChildren();
+    if (window.fabAgentPreviewUrl) {
+      URL.revokeObjectURL(window.fabAgentPreviewUrl);
+      window.fabAgentPreviewUrl = null;
+    }
+    const detail = error instanceof TypeError
+      ? 'Ne mogu dohvatiti FabAgent. Provjeri da server radi na 127.0.0.1:8000.'
+      : error.message;
+    setFabAgentStatus(`Greška: ${detail}`, true);
+  } finally {
+    buttons.forEach(button => { button.disabled = false; });
+    updateFabAgentControls();
+  }
+}
+
+function exportAllSheets() {
+  if (state.layers.length === 0) { alert('Nema slojeva!'); return; }
+  
+  state.sheets.forEach((sheet, sheetIdx) => {
+    let svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${state.bedW}mm" height="${state.bedH}mm" viewBox="0 0 ${state.bedW} ${state.bedH}">
+  <!-- ${state.projectName} - Ploča ${sheetIdx + 1} -->
+  <!-- Material: ${state.matThickness}mm -->
+  <rect x="0" y="0" width="${state.bedW}" height="${state.bedH}" fill="none" stroke="#000" stroke-width="0.5" />
+`;
+    sheet.forEach(({ layer, x, y, rotation }) => {
+      svg += generateSVG(layer, x, y) + '\n';
+    });
+    svg += `</svg>`;
+    downloadSVG(svg, `${state.projectName}_ploca_${sheetIdx + 1}.svg`);
+  });
+}
+
+function exportDXF() {
+  if (state.layers.length === 0) { alert('Nema slojeva!'); return; }
+  
+  let dxf = `0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n`;
+  
+  state.sheets.forEach((sheet, sheetIdx) => {
+    sheet.forEach(({ layer, x, y, rotation }) => {
+      const pts = getShapePoints(layer);
+      const cx = x + layer.w / 2;
+      const cy = y + layer.h / 2;
+      
+      dxf += `0\nPOLYLINE\n8\n${layer.name}\n66\n1\n70\n1\n`;
+      pts.forEach(p => {
+        dxf += `0\nVERTEX\n8\n${layer.name}\n10\n${cx + p.x}\n20\n${cy + p.y}\n30\n0\n`;
+      });
+      dxf += `0\nSEQEND\n`;
+    });
+  });
+  
+  dxf += `0\nENDSEC\n0\nEOF\n`;
+  
+  const blob = new Blob([dxf], { type: 'application/dxf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${state.projectName}.dxf`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function downloadSVG(svg, filename) {
+  const blob = new Blob([svg], { type: 'image/svg+xml' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function updateSVGPreview() {
+  if (window.fabAgentRequestFailed) return;
+  if (state.layers.length === 0) {
+    document.getElementById('svgContent').innerHTML = '<p style="color:#666; padding:20px;">Dodaj slojeve za preview</p>';
+    return;
+  }
+  const sheetIdx = parseInt(document.getElementById('sheetSelect').value) || 0;
+  const sheet = state.sheets[sheetIdx];
+  if (!sheet) return;
+  
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${state.bedW}" height="${state.bedH}" viewBox="0 0 ${state.bedW} ${state.bedH}">`;
+  svg += `<rect x="0" y="0" width="${state.bedW}" height="${state.bedH}" fill="none" stroke="#000" stroke-width="0.5" />`;
+  sheet.forEach(({ layer, x, y, rotation }) => {
+    svg += generateSVG(layer, x, y);
+  });
+  svg += `</svg>`;
+  document.getElementById('svgContent').innerHTML = svg;
+}
+
+function showCode() {
+  if (state.layers.length === 0) { alert('Nema slojeva!'); return; }
+  
+  const tabs = document.getElementById('sheetTabs');
+  tabs.innerHTML = state.sheets.map((s, i) => 
+    `<div class="sheet-tab ${i === 0 ? 'active' : ''}" onclick="showSheetCode(${i})">Ploča ${i + 1}</div>`
+  ).join('');
+  
+  showSheetCode(0);
+  document.getElementById('codeModal').classList.add('show');
+}
+
+function showSheetCode(sheetIdx) {
+  document.querySelectorAll('.sheet-tab').forEach((t, i) => {
+    t.classList.toggle('active', i === sheetIdx);
+  });
+  
+  const sheet = state.sheets[sheetIdx];
+  let svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${state.bedW}mm" height="${state.bedH}mm" viewBox="0 0 ${state.bedW} ${state.bedH}">
+  <!-- ${state.projectName} - Ploča ${sheetIdx + 1} -->
+  <!-- Material: ${state.matThickness}mm | Slot: ${state.slotWidth}mm -->
+  <rect x="0" y="0" width="${state.bedW}" height="${state.bedH}" fill="none" stroke="#000" stroke-width="0.5" />
+`;
+  sheet.forEach(({ layer, x, y, rotation }) => {
+    svg += generateSVG(layer, x, y) + '\n';
+  });
+  svg += `</svg>`;
+  
+  document.getElementById('svgCode').value = svg;
+}
+
+function copyCode() {
+  const ta = document.getElementById('svgCode');
+  ta.select();
+  document.execCommand('copy');
+  alert('SVG kod kopiran!');
+}
+
+function closeModal() {
+  document.getElementById('codeModal').classList.remove('show');
+}
+
+function importSVG(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    parseAndImportSVG(e.target.result);
+  };
+  reader.readAsText(file);
+}
+
+function importFromPaste() {
+  const svg = document.getElementById('pasteSVG').value;
+  if (!svg.trim()) { alert('Zalijepi SVG kod!'); return; }
+  parseAndImportSVG(svg);
+}
+
+function parseAndImportSVG(svgStr) {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(svgStr, 'image/svg+xml');
+  const paths = doc.querySelectorAll('path');
+  
+  paths.forEach((path, i) => {
+    const d = path.getAttribute('d');
+    if (!d) return;
+    
+    const pts = parseSVGPath(d);
+    const bbox = getBBox(pts);
+    
+    state.layers.push({
+      id: Date.now() + i,
+      name: `Import ${i + 1}`,
+      shape: 'custom',
+      w: bbox.w,
+      h: bbox.h,
+      r: 0,
+      tabs: 0,
+      tabSize: 0,
+      x: 0,
+      y: 0,
+      z: i * 5,
+      rotation: 0,
+      decoration: 'none',
+      color: '#d4a574',
+      customPath: d
+    });
+  });
+  
+  calculateSheets();
+  renderLayersList();
+  render3D();
+  updateSVGPreview();
+  alert(`Importovano ${paths.length} elemenata!`);
+}
+
+function loadTemplate(name) {
+  state.layers = [];
+  state.selectedLayer = -1;
+
+  switch (name) {
+    case 'lantern':
+      for (let i = 0; i < 6; i++) {
+        state.layers.push({
+          id: Date.now() + i, name: `Bočna ploča ${i + 1}`, shape: 'rect',
+          w: 60, h: 100, r: 0, tabs: 4, tabSize: 8,
+          x: 0, y: 0, z: i * 5, rotation: 0,
+          decoration: i % 2 === 0 ? 'arch' : 'trees', color: '#8B6914'
+        });
+      }
+      state.layers.push({
+        id: Date.now() + 10, name: 'Donja baza', shape: 'hexagon',
+        w: 80, h: 80, r: 45, tabs: 6, tabSize: 8,
+        x: 0, y: 0, z: 30, rotation: 0, decoration: 'none', color: '#654321'
+      });
+      state.layers.push({
+        id: Date.now() + 11, name: 'Gornji poklopac', shape: 'hexagon',
+        w: 80, h: 80, r: 45, tabs: 6, tabSize: 8,
+        x: 0, y: 0, z: 35, rotation: 0, decoration: 'none', color: '#654321'
+      });
+      break;
+
+    case 'house':
+      state.layers.push({
+        id: Date.now(), name: 'Prednji zid', shape: 'arch',
+        w: 80, h: 100, r: 0, tabs: 4, tabSize: 8,
+        x: 0, y: 0, z: 0, rotation: 0, decoration: 'windows', color: '#d4a574'
+      });
+      state.layers.push({
+        id: Date.now() + 1, name: 'Zadnji zid', shape: 'arch',
+        w: 80, h: 100, r: 0, tabs: 4, tabSize: 8,
+        x: 0, y: 0, z: 50, rotation: 0, decoration: 'cross', color: '#d4a574'
+      });
+      state.layers.push({
+        id: Date.now() + 2, name: 'Lijevi zid', shape: 'rect',
+        w: 60, h: 100, r: 0, tabs: 4, tabSize: 8,
+        x: 0, y: 0, z: 25, rotation: 0, decoration: 'none', color: '#c4956a'
+      });
+      state.layers.push({
+        id: Date.now() + 3, name: 'Desni zid', shape: 'rect',
+        w: 60, h: 100, r: 0, tabs: 4, tabSize: 8,
+        x: 0, y: 0, z: 30, rotation: 0, decoration: 'none', color: '#c4956a'
+      });
+      state.layers.push({
+        id: Date.now() + 4, name: 'Krov lijevi', shape: 'rect',
+        w: 70, h: 50, r: 0, tabs: 2, tabSize: 8,
+        x: 0, y: 0, z: 35, rotation: 15, decoration: 'stars', color: '#8B4513'
+      });
+      state.layers.push({
+        id: Date.now() + 5, name: 'Krov desni', shape: 'rect',
+        w: 70, h: 50, r: 0, tabs: 2, tabSize: 8,
+        x: 0, y: 0, z: 40, rotation: -15, decoration: 'stars', color: '#8B4513'
+      });
+      state.layers.push({
+        id: Date.now() + 6, name: 'Baza', shape: 'rect',
+        w: 80, h: 60, r: 0, tabs: 4, tabSize: 8,
+        x: 0, y: 0, z: 45, rotation: 0, decoration: 'none', color: '#654321'
+      });
+      break;
+
+    case 'ornament':
+      for (let i = 0; i < 8; i++) {
+        const r = 40 - Math.abs(i - 3.5) * 5;
+        state.layers.push({
+          id: Date.now() + i, name: `Sloj ${i + 1}`, shape: 'circle',
+          w: r * 2, h: r * 2, r: r, tabs: 2, tabSize: 6,
+          x: 0, y: 0, z: i * 4, rotation: i * 22.5,
+          decoration: i === 3 ? 'snowflake' : (i === 5 ? 'stars' : 'none'), color: '#d4a574'
+        });
+      }
+      break;
+
+    case 'train':
+      state.layers.push({
+        id: Date.now(), name: 'Lokomotiva tijelo', shape: 'rect',
+        w: 100, h: 50, r: 0, tabs: 4, tabSize: 8,
+        x: 0, y: 0, z: 0, rotation: 0, decoration: 'stars', color: '#8B0000'
+      });
+      state.layers.push({
+        id: Date.now() + 1, name: 'Lokomotiva krov', shape: 'rect',
+        w: 100, h: 30, r: 0, tabs: 2, tabSize: 8,
+        x: 0, y: 0, z: 5, rotation: 0, decoration: 'none', color: '#654321'
+      });
+      state.layers.push({
+        id: Date.now() + 2, name: 'Vagon 1', shape: 'rect',
+        w: 80, h: 40, r: 0, tabs: 4, tabSize: 8,
+        x: 0, y: 0, z: 10, rotation: 0, decoration: 'stars', color: '#228B22'
+      });
+      state.layers.push({
+        id: Date.now() + 3, name: 'Vagon 2', shape: 'rect',
+        w: 80, h: 40, r: 0, tabs: 4, tabSize: 8,
+        x: 0, y: 0, z: 15, rotation: 0, decoration: 'stars', color: '#228B22'
+      });
+      state.layers.push({
+        id: Date.now() + 4, name: 'Baza', shape: 'rect',
+        w: 280, h: 20, r: 0, tabs: 0, tabSize: 0,
+        x: 0, y: 0, z: 20, rotation: 0, decoration: 'none', color: '#654321'
+      });
+      break;
+
+    case 'tree':
+      for (let i = 0; i < 6; i++) {
+        const w = 100 - i * 12;
+        state.layers.push({
+          id: Date.now() + i, name: `Grana ${i + 1}`, shape: 'rect',
+          w: w, h: 30, r: 0, tabs: 2, tabSize: 8,
+          x: 0, y: 0, z: i * 8, rotation: i % 2 === 0 ? 0 : 90,
+          decoration: 'snowflake', color: '#228B22'
+        });
+      }
+      state.layers.push({
+        id: Date.now() + 10, name: 'Stablo', shape: 'rect',
+        w: 20, h: 40, r: 0, tabs: 0, tabSize: 0,
+        x: 0, y: 0, z: 50, rotation: 0, decoration: 'none', color: '#654321'
+      });
+      break;
+
+    case 'bridge':
+      state.layers.push({
+        id: Date.now(), name: 'Luk mosta', shape: 'arch',
+        w: 150, h: 80, r: 0, tabs: 4, tabSize: 8,
+        x: 0, y: 0, z: 0, rotation: 0, decoration: 'none', color: '#8B4513'
+      });
+      state.layers.push({
+        id: Date.now() + 1, name: 'Pod mosta', shape: 'rect',
+        w: 150, h: 20, r: 0, tabs: 4, tabSize: 8,
+        x: 0, y: 0, z: 5, rotation: 0, decoration: 'none', color: '#654321'
+      });
+      state.layers.push({
+        id: Date.now() + 2, name: 'Ograda lijeva', shape: 'rect',
+        w: 20, h: 40, r: 0, tabs: 2, tabSize: 8,
+        x: 0, y: 0, z: 10, rotation: 0, decoration: 'none', color: '#8B4513'
+      });
+      state.layers.push({
+        id: Date.now() + 3, name: 'Ograda desna', shape: 'rect',
+        w: 20, h: 40, r: 0, tabs: 2, tabSize: 8,
+        x: 0, y: 0, z: 15, rotation: 0, decoration: 'none', color: '#8B4513'
+      });
+      break;
+  }
+
+  calculateSheets();
+  renderLayersList();
+  render3D();
+  updateSVGPreview();
+}
+
+window.addEventListener('resize', render3D);
+calculateSheets();
+render3D();
+updateSVGPreview();
+loadFabAgentPresets();
+</script>
+</body>
+</html>

@@ -96,14 +96,14 @@ def test_javlja_kad_je_veci_od_radne_povrsine():
 
 
 def test_javlja_kad_razmak_prelazi_granicu_piksela():
-    n = A.procitaj("foto 120 x 160 mm na sperplocu, interval 0.1 mm, sivi tonovi")
+    n = A.procitaj("foto 120 x 160 mm na sperplocu, interval 0.02 mm, sivi tonovi")
     poruke = A.primjedbe(n)
-    assert any("piksela" in m and "0.14" in m for m in poruke)
+    assert any("piksela" in m and "0.04" in m for m in poruke)     # granica 0.0346 zaokruzena navise
 
 
 def test_granica_intervala_je_tacna():
     g = A.granica_intervala(120.0, 160.0)
-    assert g == pytest.approx(0.1386, abs=0.0005)
+    assert g == pytest.approx((120.0 * 160.0 / C.RASTER_MAX_PIXELS) ** 0.5, abs=0.0005)
     assert (120.0 / g) * (160.0 / g) <= C.RASTER_MAX_PIXELS * 1.01
 
 
@@ -141,3 +141,35 @@ def test_kolicina_i_dimenzije_zajedno():
     n = A.procitaj("napravi 4 kom plocica 50 x 30 mm")
     assert n.komada == 4
     assert (n.sirina_mm, n.visina_mm) == (50.0, 30.0)
+
+
+# --- mjere iz zivog testa 3.12.2026: debljina materijala nije visina crteza ---
+def test_promjer_daje_sirinu_i_visinu_a_debljina_se_ne_broji():
+    n = A.procitaj("rezi lampion promjera 200 mm iz sperploce 3 mm")
+    assert n.sirina_mm == 200.0 and n.visina_mm == 200.0
+
+
+def test_debljina_prije_ili_poslije_materijala_nije_mjera():
+    for tekst in ("rezi 3 mm sperplocu, sirina 80 mm", "rezi sperplocu debljine 3 mm sirina 80 mm"):
+        n = A.procitaj(tekst)
+        assert n.sirina_mm == 80.0 and n.visina_mm is None
+
+
+def test_sablon_u_nalogu_lampion():
+    r = A.sablon_u_nalogu("napravi sklopivi lampion promjer 200 mm od sperploče 3 mm")
+    assert r["sablon"] == "lampion"
+    assert r["parametri"]["promjer_mm"] == "200"
+    assert r["parametri"]["materijal"] == "sperploca_3mm"
+    assert r["link"].startswith("/laser/lampion?")
+
+
+def test_sablon_nije_prepoznat_za_graviranje_slike():
+    assert A.sablon_u_nalogu("graviraj sliku 120 x 160 mm na sperplocu") is None
+
+
+def test_rez_kao_cijela_rijec_je_posao():
+    """Uzivo: operater napise samo 'rez' (ime ponudjenog odgovora) pa asistent nije nista procitao."""
+    from fabagent.core import asistent as A
+    for tekst in ("rez", "Rez", "izrezi ovo", "treba mi rezanje", "hocu rez na sperploci"):
+        assert A.procitaj(tekst).posao == "rez", tekst
+    assert A.procitaj("graviraj sliku").posao == "fotografija"

@@ -38,7 +38,7 @@ def paket(tmp_path):
 def test_spisak_vidi_sve_crteze_i_preskace_ostalo(paket):
     s = AR.spisak(paket)
     assert s["podrzanih"] == 1005          # 1000 svg + 5 jpg
-    assert s["preskoceno"] == 2            # txt + folder
+    assert s["preskoceno"] == 1            # txt; unos foldera nije datoteka
     assert len(s["unosi"]) == 1005
     assert s["unosi"][0]["ime"].endswith(".svg")
 

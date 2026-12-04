@@ -370,13 +370,25 @@ _LASER_TEMPLATES = (
             _f("promjer_mm", "promjer prednje/zadnje strane", 80, 390),
             _f("visina_mm", "ukupna duzina bureta (od prednje do zadnje strane)", 40, 390),
             _i("broj_dasaka", "broj dasaka po obimu", 6, 24),
-            _f("debljina_mm", "debljina materijala (mora odgovarati materijalu)", 2, 6),
+            _f("debljina_mm", "debljina materijala (mora odgovarati materijalu)", 2, 6, default=3),
             _f("promjer_boce_mm", "promjer boce", 20, 150),
             _b("ima_fioku", "dodati bazu sa fiokom"),
             _e("materijal", "materijal (preset lasera)", LASER_MATERIALS_CUT),
         ),
         example={"promjer_mm": 200, "visina_mm": 150, "broj_dasaka": 12, "debljina_mm": 3,
                  "promjer_boce_mm": 75, "ima_fioku": False, "materijal": "sperploca_3mm"},
+    ),
+    TemplateSpec(
+        "lampion", "laser",
+        "Sklopivi lampion: tri paralelna prstena sa jezicima, baza i kruna sa prorezima, "
+        "gravirano uze, pahulje i bozicni vijenac. Dijelovi se rasporedjuju na ploce.",
+        (
+            _f("promjer_mm", "promjer prstena", 100, 330),
+            _f("razmak_panela_mm", "razmak izmedju prstenova", 5, 40, default=12),
+            _f("debljina_mm", "debljina materijala (mora odgovarati materijalu)", 2, 6),
+            _e("materijal", "materijal (preset lasera)", LASER_MATERIALS_CUT),
+        ),
+        example={"promjer_mm": 200, "razmak_panela_mm": 12, "debljina_mm": 3, "materijal": "sperploca_3mm"},
     ),
 )
 

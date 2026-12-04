@@ -41,6 +41,14 @@
     <span class="ws-sep"></span>
     <label title="Broj stranica za alat Poligon">Stranica <input type="number" min="3" max="60" step="1" id="ws-sides" value="6"></label>
     <span class="ws-hint" id="ws-hint"></span>
+    <div class="ws-jobbar" id="ws-jobbar" hidden>
+      <span class="ws-small">Posao iz razgovora:</span> <strong id="ws-job-name"></strong>
+      <span class="ws-badge" id="ws-job-status"></span>
+      <a href="/razgovor" title="Razgovor je sačuvan - vraćaš se tamo gdje si stao">Razgovor</a>
+      <a id="ws-job-hist" href="#" title="Pregled posla u Istoriji">Pregled posla</a>
+      <button type="button" class="ws-primary" id="ws-job-approve" title="Bez odobrenja Start na laseru ne radi">Odobri posao</button>
+      <button type="button" id="ws-job-detach" title="Crtež ostaje, ali se više ne vodi kao posao">Odvoji od posla</button>
+    </div>
   </div>
 
   <div class="ws-tools" id="ws-tools" role="toolbar" aria-label="Alati" aria-orientation="vertical">
@@ -90,6 +98,7 @@
         <label>Režim <select id="ws-img-mode"></select></label>
         <label id="ws-img-alg-wrap">Dither <select id="ws-img-alg"></select></label>
         <label id="ws-img-thr-wrap">Prag <input type="number" min="0" max="255" step="1" id="ws-img-thr"></label>
+        <label id="ws-img-min-wrap" title="Snaga za najsvjetliji ton koji se još gravira, u % snage sloja (kao Min Power slike u LightBurn-u)">Min snaga <input type="number" min="0" max="100" step="1" id="ws-img-min"> %</label>
         <label><input type="checkbox" id="ws-img-neg"> negativ</label>
       </div>
     </section>
